@@ -1,0 +1,135 @@
+static void testZoomControls(App& app) {
+    auto sample=testCard();
+    const auto original=sample->pixels;
+    auto button=[&](int id) {
+        for(auto& item:app.hits)if(item.id==id) {
+            auto b=item.box;
+            return Pt{b.X+b.Width/2,b.Y+b.Height/2};
+        }
+        throw std::runtime_error("Missing zoom control");
+    };
+    auto tap=[&](int id) {
+        Pt p=button(id);
+        CHECK(app.hit(p)==id);
+        CHECK(app.touch(WM_POINTERDOWN,9,p));
+        CHECK(app.touch(WM_POINTERUP,9,p));
+    };
+    auto save=[&](const Frame& image,const wchar_t* prefix){
+        wstring name,error;
+        CHECK(savePng(image,app.files.captures,prefix,name,error));
+    };
+    auto preview=[&](){return renderTest(app,960,700,1);};
+    app.mode=Mode::Preview;
+    renderTest(app,1299,720,1.5f);
+    CHECK(app.lensTrack.IsEmptyArea() && app.lens==1);
+    app.source=sample;
+    renderTest(app,1299,720,1.5f);
+    tap(ui::LensPlus);CHECK(app.lens==1.1f);
+    renderTest(app,1299,720,1.5f);
+    tap(ui::LensMinus);CHECK(app.lens==1);
+    preview();
+    POINT center{480,330};
+    ClientToScreen(app.hwnd,&center);
+    for(int i=0;i<4;++i)app.handle(WM_MOUSEWHEEL,MAKEWPARAM(0,30),MAKELPARAM(center.x,center.y));
+    CHECK(app.lens==1.1f);
+    const auto slider=button(ui::LensSlider);
+    app.down(slider);CHECK(app.drag==Drag::Lens && app.lens==2.5f);
+    app.move({1000,100});CHECK(app.lens==4);
+    app.up({0,100});
+    CHECK(app.lens==1 && app.drag==Drag::Idle);
+    app.touch(WM_POINTERDOWN,5,slider);
+    app.touch(WM_POINTERUP,5,{slider.X+70,slider.Y});
+    CHECK(app.lens==4 && !app.pointer);
+    tap(ui::LensReset);CHECK(app.lens==1);
+    app.touch(WM_POINTERDOWN,1,{400,330});
+    app.touch(WM_POINTERDOWN,2,{560,330});
+    app.touch(WM_POINTERUPDATE,2,{720,330});
+    CHECK(app.lens==2 && app.drag==Drag::Pinch);
+    app.key(VK_SPACE);
+    CHECK(app.mode==Mode::Preview);
+    app.touch(WM_POINTERUP,2,{720,330});
+    app.touch(WM_POINTERUP,1,{400,330});
+    auto live=preview();
+    save(live,L"CameraZoom");
+    app.handle(CAMERA_FRAME,0,0);
+    CHECK(app.frameReady && app.source==sample);
+    tap(ui::Shot);
+    CHECK(app.mode==Mode::Editor && app.photo && app.dirty && app.source!=sample && !app.frameReady);
+    CHECK(app.source->width==960 && app.source->height==540 && sample->pixels==original);
+    const auto shot=app.flatten();
+    // The center row of the live frame is aligned at y=62+270. Check large
+    // uniform patches on both sides to distinguish a real crop from UI-only zoom.
+    for(int x:{36,108,190,370,565,735,803,907}) {
+        const auto expected=original[270*960+240+x/2];
+        CHECK(shot.pixels[270*960+x]==expected);
+        CHECK(live.pixels[(270+62)*960+x]==expected);
+    }
+    CHECK(shot.pixels[270*960+36]!=original[270*960+36]);
+    puts("Camera / wheel, slider, reset, pinch, shutter, preview vs photo pixels: PASS");
+
+    auto editor=[&](){return renderTest(app,1120,760,1);};
+    editor();
+    app.dirty=false;
+    app.touch(WM_POINTERDOWN,1,{440,374});
+    CHECK(app.drag==Drag::Ink);
+    app.touch(WM_POINTERDOWN,2,{680,374});
+    CHECK(!app.ink.active() && app.drag==Drag::Pinch);
+    app.touch(WM_POINTERUPDATE,1,{320,374});
+    app.touch(WM_POINTERUPDATE,2,{800,374});
+    CHECK(app.factor==2 && app.pan.X==0 && app.pan.Y==0);
+    app.touch(WM_POINTERUP,1,{320,374});
+    CHECK(app.drag==Drag::Pan && app.pointer==2);
+    app.touch(WM_POINTERUP,2,{840,358});
+    CHECK(!app.pointer && app.pan.X==40 && app.pan.Y==-16);
+    app.touch(WM_POINTERDOWN,8,{580,300});
+    app.touch(WM_POINTERUP,8,{600,276});
+    CHECK(app.pan.X==60 && app.pan.Y==-40 && !app.dirty && !app.ink.canUndo());
+    CHECK(app.flatten().pixels==shot.pixels);
+    editor();
+    app.invoke(ui::Ellipse);
+    tap(ui::Hand);
+    CHECK(app.handMode && app.tool==ui::Ellipse);
+    app.down({500,350});
+    CHECK(app.drag==Drag::Pan);
+    app.up({600,410});
+    CHECK(app.pan.X==160 && app.pan.Y==20 && !app.dirty);
+    app.key('H');
+    CHECK(!app.handMode && app.tool==ui::Ellipse);
+    app.down({540,230});app.up({748,500});
+    CHECK(app.ink.canUndo());
+    const auto marked=app.flatten();
+    CHECK(marked.pixels!=shot.pixels);
+    tap(ui::Hand);
+    app.down({600,350});app.up({480,350});
+    save(editor(),L"Pan");
+    CHECK(app.flatten().pixels==marked.pixels);
+    app.invoke(ui::Undo);
+    CHECK(!app.ink.canUndo() && app.ink.canRedo());
+    tap(ui::Pen);
+    CHECK(app.fingerDraw && !app.handMode);
+    app.touch(WM_POINTERDOWN,3,{400,300});
+    app.touch(WM_POINTERUP,3,{500,300});
+    const auto at=app.world({450,300});
+    CHECK(app.flatten().pixels[int(at.Y)*960+int(at.X)]==ui::inks[0]);
+    app.invoke(ui::Undo);
+    CHECK(app.flatten().pixels==shot.pixels);
+    app.touch(WM_POINTERDOWN,4,{400,300});
+    app.touch(WM_POINTERDOWN,5,{480,320});
+    app.handle(WM_POINTERCAPTURECHANGED,5,0);
+    CHECK(!app.pointer && !app.ink.active() && app.drag==Drag::Idle);
+    CHECK(!app.ink.canUndo() && app.ink.canRedo());
+    app.key(VK_SPACE);
+    app.down({525,320});app.up({535,330});
+    app.handle(WM_KEYUP,VK_SPACE,0);
+    CHECK(app.pan.X==50 && app.pan.Y==30);
+    app.handle(WM_MBUTTONDOWN,0,MAKELPARAM(500,300));
+    app.handle(WM_MBUTTONUP,0,MAKELPARAM(510,340));
+    CHECK(app.pan.X==60 && app.pan.Y==70);
+    app.invoke(ui::Hand);
+    app.invoke(ui::Fit);
+    CHECK(!app.zoomed && !app.handMode && !app.fingerDraw && !app.pan.X && !app.pan.Y);
+    CHECK(app.flatten().pixels==shot.pixels);
+    app.invoke(ui::Close);app.invoke(ui::Discard);
+    CHECK(app.mode==Mode::Home && app.lens==1 && !app.source);
+    puts("Touch / pinch handoff, no stray ink, pan, hand tool, keyboard, finger draw and capture loss: PASS");
+}

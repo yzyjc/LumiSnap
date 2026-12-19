@@ -1,0 +1,12 @@
+/build/
+/.vs/
+Data/
+Captures/
+*.ini
+*.exe
+*.obj
+*.pdb
+*.zip
+*.user
+*.log
+Thumbs.db
