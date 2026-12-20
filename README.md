@@ -2,7 +2,7 @@
 
 Windows 10 / 11 x64 的便携截图与相机标注工具。使用 C++20 和原生 Win32 API，界面为中文，运行时无需安装 Visual Studio 或 .NET。
 
-[下载 Windows x64 便携版](https://github.com/yzyjc/LumiSnap/releases/latest) · [源码构建](#源码构建) · [MIT 许可证](LICENSE)
+[下载 Windows x64 便携版](https://github.com/yzyjc/LumiSnap/releases/latest) · [源码构建](#源码构建) · [MITNC-1.0](LICENSE)
 
 ## 开始使用
 
@@ -165,9 +165,11 @@ HDR 屏幕优先使用 DXGI 高精度桌面捕获，按每台显示器的 Window
 - 摄像头无画面时，检查物理遮挡、设备占用、Windows 相机隐私设置中的桌面应用权限，以及系统是否具备媒体功能。允许后点击「重试」。
 - 安全桌面、受保护视频或部分独占全屏内容可能无法截图。游戏可尝试无边框窗口模式。
 
-## 开源许可
+## 许可证
 
-拾光的自有代码及文档采用 [MIT 许可证](LICENSE)。分发源码或程序时，请保留相应的版权和许可声明。
+拾光的自有代码及文档采用 [MIT + NO CLAUDE 许可证（MITNC-1.0）](LICENSE)。该许可不向 Anthropic 及第 2 条所列的其他主体授予使用权。再分发时须保留版权和许可声明，衍生作品也须遵守第 2 条。
+
+此前按 MIT 许可发布的 [v1.8.3](https://github.com/yzyjc/LumiSnap/blob/v1.8.3/LICENSE) 仍适用原许可。
 
 二维码识别使用 [Daniel Beer 的 quirc](https://github.com/dlbeer/quirc/tree/92ebeb5430247769c13c7836e6855fd75b75c850)。源码包的 `third_party/quirc` 包含库源码、版本信息与 ISC 许可。构建时静态链接，许可文本也随程序嵌入，无需额外安装运行库或联网下载。
 
