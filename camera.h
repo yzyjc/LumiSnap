@@ -15,6 +15,7 @@ public:
 
     void start(HWND hwnd, UINT message, unsigned deviceIndex = 0, bool infrared = false);
     void stop();
+    bool orient(unsigned displayDegrees,unsigned manualDegrees);
     std::shared_ptr<const Frame> latest();
     bool holding();
     void refreshInfrared();

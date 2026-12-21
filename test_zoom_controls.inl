@@ -23,6 +23,14 @@ static void testZoomControls(App& app) {
     renderTest(app,1299,720,1.5f);
     CHECK(app.lensTrack.IsEmptyArea() && app.lens==1);
     app.source=sample;
+    auto tall=std::make_shared<Frame>(Frame{540,960,sample->pixels});
+    app.source=tall;
+    save(renderTest(app,866,1280,1),L"PortraitCamera");
+    for(int id:{ui::RotateCamera,ui::Shot,ui::LensSlider,ui::Close}) {
+        const auto q=button(id);
+        CHECK(app.hit(q)==id && q.X>0 && q.X<866 && q.Y>0 && q.Y<1280);
+    }
+    app.source=sample;
     renderTest(app,1299,720,1.5f);
     tap(ui::LensPlus);CHECK(app.lens==1.1f);
     renderTest(app,1299,720,1.5f);

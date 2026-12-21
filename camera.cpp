@@ -1,6 +1,7 @@
 #include "camera.h"
 #ifndef LUMI_TEST
 #include "ir_support.h"
+#include <winrt/Windows.Devices.Enumeration.h>
 #endif
 #include <mfapi.h>
 #include <mferror.h>
@@ -24,6 +25,30 @@
 
 namespace {
 using namespace Microsoft::WRL;
+// copyRows rotates pixels clockwise. The rear stream follows the display
+// angle; the unmirrored front stream (including front IR) sees opposite roll.
+unsigned cameraAngle(int facing,unsigned display,unsigned manual) {
+    return (manual+(facing>0?360-display:facing<0?display:0))%360;
+}
+int cameraFacing(IMFActivate* selected) {
+#ifndef LUMI_TEST
+    using namespace winrt::Windows::Devices::Enumeration;
+    wchar_t link[2048]{};
+    if(SUCCEEDED(selected->GetString(MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK,
+                                     link,ARRAYSIZE(link),nullptr))) {
+        try {
+            auto device=DeviceInformation::CreateFromIdAsync(link).get();
+            if(device)if(auto location=device.EnclosureLocation()) {
+                if(location.Panel()==Panel::Front)return 1;
+                if(location.Panel()==Panel::Back)return -1;
+            }
+        } catch (...) {}
+    }
+#else
+    (void)selected;
+#endif
+    return 0;
+}
 constexpr DWORD video = static_cast<DWORD>(MF_SOURCE_READER_FIRST_VIDEO_STREAM);
 
 void check(HRESULT result) {
@@ -316,6 +341,8 @@ struct Job {
 
     std::mutex lock;
     bool posted = false;
+    int facing=0;
+    unsigned display=0,manual=0;
     bool irAvailable = false;
     unsigned irQuery = 0;
     unsigned count = 0;
@@ -337,11 +364,12 @@ struct Job {
         error = describe(hr,infrared);
         notify();
     }
-    void publish(std::shared_ptr<Frame>& spare, ULONGLONG now) {
+    void publish(std::shared_ptr<Frame>& spare, ULONGLONG now,unsigned angle=0) {
         // Filter before UI notifications can coalesce. A blank exposure
         // stays in the worker's spare buffer, never in the shutter slot.
         const bool blank=infrared && !hasInfraredImage(*spare);
         std::lock_guard guard(lock);
+        if(angle!=cameraAngle(facing,display,manual))return;
         if (blank) {
             if (frame && !holding && now-lastImage>=1000) {
                 holding=true;
@@ -366,10 +394,12 @@ struct Job {
         check(MFEnumDeviceSources(attributes.Get(), &devices.items, &devices.size));
         if (!devices.size) check(MF_E_NO_CAPTURE_DEVICES_AVAILABLE);
         IMFActivate* selected = devices.items[index % devices.size];
+        const int direction=cameraFacing(selected);
         wchar_t label[512]{};
         selected->GetString(MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME, label, ARRAYSIZE(label), nullptr);
         {
             std::lock_guard guard(lock);
+            facing=direction;
             count = devices.size;
             name = label[0] ? label : L"摄像头";
             if (infrared && (!label[0] || !_wcsicmp(label,L"AvStream Media Device")))
@@ -419,8 +449,15 @@ struct Job {
             lastFrame = GetTickCount64();
             // Reuse a buffer only if neither the UI nor a shutter snapshot holds it.
             if (spare.use_count() != 1) spare = std::make_shared<Frame>();
-            unpack(format, sample.Get(), *spare);
-            publish(spare,lastFrame);
+            unsigned angle;
+            {
+                std::lock_guard guard(lock);
+                angle=cameraAngle(facing,display,manual);
+            }
+            auto oriented=format;
+            oriented.rotation=(format.rotation+angle)%360;
+            unpack(oriented, sample.Get(), *spare);
+            publish(spare,lastFrame,angle);
         }
     }
 };
@@ -528,6 +565,20 @@ void Camera::testFrame(std::shared_ptr<Frame> incoming, ULONGLONG now) {
     impl->active->publish(incoming,now);
 }
 #endif
+
+bool Camera::orient(unsigned displayDegrees,unsigned manualDegrees) {
+    auto job=impl->active;
+    if(!job)return false;
+    std::lock_guard guard(job->lock);
+    const auto before=cameraAngle(job->facing,job->display,job->manual);
+    job->display=displayDegrees;
+    job->manual=manualDegrees;
+    if(before==cameraAngle(job->facing,job->display,job->manual))return false;
+    job->frame.reset();
+    job->holding=false;
+    job->notify();
+    return true;
+}
 
 void Camera::stop() {
     auto job = std::move(impl->active);

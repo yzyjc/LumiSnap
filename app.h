@@ -79,6 +79,7 @@ struct App {
     bool externalShutter() const;
     bool outsidePreviewWindow() const;
     POINT shutterScreen(ui::Pt p) const;
+    void rememberDesktopPoint(POINT point);
     void syncShutter();
     void closeShutter();
     static LRESULT CALLBACK shutterProc(HWND,UINT,WPARAM,LPARAM);
@@ -190,7 +191,9 @@ struct App {
     void fit();
     void setView(float w,float h);
     void updateView();
-    void place(Mode next);
+    void place(Mode next,bool reflow=false);
+    unsigned displayAngle=0,manualAngle=0;
+    void orientPreview();
     void expand();
     void activate();
     void hide();

@@ -141,6 +141,8 @@ void App::syncShutter() {
         return;
     }
     POINT point=drag==Drag::Shutter?shutterScreen(shutterPoint):POINT{prefs.desktopX,prefs.desktopY};
+    // 1.8.5 saved an absolute desktop point. Convert it before the first rotation.
+    if(drag!=Drag::Shutter && (prefs.shutterX<0 || prefs.shutterY<0))rememberDesktopPoint(point);
     const auto monitor=MonitorFromPoint(point,MONITOR_DEFAULTTONEAREST);
     MONITORINFO info{sizeof(info)};
     if(!GetMonitorInfoW(monitor,&info))return;
@@ -148,6 +150,10 @@ void App::syncShutter() {
     GetDpiForMonitor(monitor,MDT_EFFECTIVE_DPI,&dx,&dy);
     const int size=MulDiv(76,dx,96);
     const auto& work=info.rcWork;
+    if(drag!=Drag::Shutter && prefs.shutterX>=0 && prefs.shutterY>=0) {
+        point.x=work.left+MulDiv(prefs.shutterX,work.right-work.left,1000);
+        point.y=work.top+MulDiv(prefs.shutterY,work.bottom-work.top,1000);
+    }
     POINT dest{std::clamp(point.x,work.left+size/2,std::max(work.left+size/2,work.right-size+size/2))-size/2,
                std::clamp(point.y,work.top+size/2,std::max(work.top+size/2,work.bottom-size+size/2))-size/2};
     if(!shutterWindow) {
@@ -328,6 +334,8 @@ LRESULT App::handle(UINT m,WPARAM w,LPARAM l) {
             rect->bottom-rect->top,SWP_NOZORDER|SWP_NOACTIVATE);
         refresh();return 0;}
     case WM_DISPLAYCHANGE:
+        abortDrag();
+        if(mode==Mode::Preview)orientPreview();
         if(palette.active())closePalette(false);
         if(textInput.active())endText(true);
         if(scrolling)stopScroll(scroll.count()>0);
@@ -342,7 +350,8 @@ LRESULT App::handle(UINT m,WPARAM w,LPARAM l) {
             notify(L"显示器布局已改变，已保留当前截图");
             return 0;
         }
-        if(IsWindowVisible(hwnd) && !IsIconic(hwnd))place(mode);
+        if(IsWindowVisible(hwnd) && !IsIconic(hwnd))place(mode,true);
+        else if(mode==Mode::Home)updateBar();
         return 0;
     case WM_MOUSEACTIVATE:
         if(scrolling)return MA_NOACTIVATE;
@@ -500,6 +509,7 @@ LRESULT App::handle(UINT m,WPARAM w,LPARAM l) {
         if(w==TIMER_PREVIEW){if(scrolling)showScrollPreview();return 0;}
         if(w==TIMER_CAMERAS) {
             KillTimer(hwnd,TIMER_CAMERAS);
+            if(mode==Mode::Preview)orientPreview();
             Camera::detectDevices(hwnd,CAMERA_DEVICES,++cameraQuery);
             if(mode==Mode::Preview && !infrared)camera.refreshInfrared();
             return 0;

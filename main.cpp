@@ -120,6 +120,15 @@ bool App::outsidePreviewWindow() const {
     return shutterPoint.X<0 || shutterPoint.X>=area.Width || shutterPoint.Y<0 ||
            shutterPoint.Y>=area.GetBottom()+98;
 }
+void App::rememberDesktopPoint(POINT point) {
+    MONITORINFO info{sizeof(info)};
+    if(!GetMonitorInfoW(MonitorFromPoint(point,MONITOR_DEFAULTTONEAREST),&info))return;
+    const auto& r=info.rcWork;
+    prefs.desktopX=info.rcMonitor.left;
+    prefs.desktopY=info.rcMonitor.top;
+    prefs.shutterX=std::clamp(MulDiv(point.x-r.left,1000,r.right-r.left),0,1000);
+    prefs.shutterY=std::clamp(MulDiv(point.y-r.top,1000,r.bottom-r.top),0,1000);
+}
 bool App::externalShutter() const {
     if(drag!=Drag::Shutter)return prefs.desktopShutter;
     return prefs.desktopShutter || outsidePreviewWindow();
@@ -360,6 +369,7 @@ void App::up(Pt p,float pressure) {
                 prefs.desktopY=prefs.desktopShutter?screen.y:0;
                 prefs.shutterX=dock || prefs.desktopShutter?-1:int(std::round(1000*(center.X-area.X-40)/std::max(1.f,area.Width-80)));
                 prefs.shutterY=dock || prefs.desktopShutter?-1:int(std::round(1000*(center.Y-area.Y-40)/std::max(1.f,area.Height-80)));
+                if(prefs.desktopShutter)rememberDesktopPoint(screen);
                 if(!files.save(prefs))notify(L"快门位置本次有效，无法写入 Data 文件夹",true);
             }
             drag=Drag::Idle;
@@ -568,9 +578,10 @@ void App::syncTopmost() {
     topmost.start(hwnd);
     topmost.maintain();
 }
-void App::place(Mode next) {
+void App::place(Mode next,bool reflow) {
     POINT p{};GetCursorPos(&p);
-    HMONITOR monitor=MonitorFromPoint(p,MONITOR_DEFAULTTONEAREST);
+    HMONITOR monitor=reflow?MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST):
+        MonitorFromPoint(p,MONITOR_DEFAULTTONEAREST);
     MONITORINFO info{sizeof(info)};GetMonitorInfoW(monitor,&info);
     RECT a=info.rcWork;
     UINT dx=96,dy=96;
@@ -583,13 +594,24 @@ void App::place(Mode next) {
         dpi=std::min({dpi,(aw-8.f)/homeW,(ah-8.f)/homeH});
         width=int(std::round(homeW*dpi));height=int(std::round(homeH*dpi));
     } else {
-        width=std::min(int(1120*dpi),int(.96f*aw));
-        height=std::min(int(760*dpi),int(.94f*ah));
+        const bool portrait=ah>aw;
+        width=std::min(int((portrait?760:1120)*dpi),int(.96f*aw));
+        height=std::min(int((portrait?1120:760)*dpi),int(.94f*ah));
     }
     mode=next;
     if(mode==Mode::Home){syncTopmost();updateBar();}
-    hover=pressed=0;note.clear();showTip=false;hits.clear();maximized=false;
+    hover=pressed=0;note.clear();showTip=false;hits.clear();
+    maximized=reflow && maximized && next!=Mode::Home;
     int left=a.left+(aw-width)/2,top=a.top+(ah-height)/2;
+    if(maximized) {
+        beforeMax={left,top,left+width,top+height};
+        left=a.left;top=a.top;width=aw;height=ah;
+    }
+    if(reflow) {
+        SetWindowPos(hwnd,nullptr,left,top,width,height,SWP_NOACTIVATE|SWP_NOZORDER);
+        refresh();
+        return;
+    }
     if(IsIconic(hwnd))ShowWindow(hwnd,SW_RESTORE);
     SetWindowPos(hwnd,mode==Mode::Home?HWND_TOP:HWND_TOPMOST,left,top,width,height,SWP_SHOWWINDOW);
     ShowWindow(hwnd,SW_SHOW);
@@ -627,6 +649,7 @@ void App::release() {
     std::vector<uint32_t>().swap(buffer);
     space=handMode=fingerDraw=false;hover=pressed=0;pointer=0;
     frameReady=wheelZoom=infrared=false;
+    displayAngle=manualAngle=0;
     KillTimer(hwnd,TIMER_ZOOM);
     lens=1;lensWheel=0;lensTrack={};
     photo=mirrored=dirty=longImage=openAtTop=horizontal=false;
@@ -673,6 +696,39 @@ void App::launch(bool webcam) {
         live();
     } else capture();
 }
+// An external portrait monitor does not rotate a tablet's built-in cameras.
+static unsigned panelRotation(unsigned previous) {
+    UINT32 paths=0,modes=0;
+    for(int attempt=0;attempt<3;++attempt) {
+        if(GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS,&paths,&modes)!=ERROR_SUCCESS)break;
+        std::vector<DISPLAYCONFIG_PATH_INFO> links(paths);
+        std::vector<DISPLAYCONFIG_MODE_INFO> data(modes);
+        const LONG result=QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS,&paths,links.data(),&modes,data.data(),nullptr);
+        if(result==ERROR_INSUFFICIENT_BUFFER)continue;
+        if(result!=ERROR_SUCCESS)break;
+        for(UINT32 i=0;i<paths;++i) {
+            auto& target=links[i].targetInfo;
+            const auto type=target.outputTechnology;
+            if(type!=DISPLAYCONFIG_OUTPUT_TECHNOLOGY_INTERNAL &&
+               type!=DISPLAYCONFIG_OUTPUT_TECHNOLOGY_DISPLAYPORT_EMBEDDED &&
+               type!=DISPLAYCONFIG_OUTPUT_TECHNOLOGY_UDI_EMBEDDED &&
+               type!=DISPLAYCONFIG_OUTPUT_TECHNOLOGY_LVDS)continue;
+            if(target.rotation>=DISPLAYCONFIG_ROTATION_IDENTITY && target.rotation<=DISPLAYCONFIG_ROTATION_ROTATE270)
+                return (unsigned(target.rotation)-1)*90;
+        }
+        break;
+    }
+    return previous;
+}
+void App::orientPreview() {
+    displayAngle=panelRotation(displayAngle);
+    if(!camera.orient(displayAngle,manualAngle))return;
+    clearCodes();
+    source.reset();
+    frameReady=true;
+    hits.clear();
+    refresh();
+}
 void App::live() {
     closeShutter();
     clearCodes();
@@ -684,6 +740,7 @@ void App::live() {
     mode=Mode::Preview;dirty=false;photo=mirrored=false;hover=pressed=0;
     hits.clear();note.clear();
     camera.start(hwnd,CAMERA_FRAME,infrared?irDevice:device,infrared);
+    orientPreview();
     refresh();
 }
 void App::setLens(float value) {
@@ -843,6 +900,12 @@ void App::invoke(int id) {
             else notify(L"无法处理当前画面，请重试或调回 1 倍",true);
         }
         break;
+    case RotateCamera:
+        if(mode==Mode::Preview && drag==Drag::Idle && source) {
+            manualAngle=(manualAngle+90)%360;
+            orientPreview();
+        }
+        break;
     case LensReset:setLens(1);break;
     case LensMinus:case LensPlus:setLens(lens+(id==LensPlus?.1f:-.1f));break;
     case Retry:live();break;
@@ -850,10 +913,12 @@ void App::invoke(int id) {
         if(mode!=Mode::Preview || infrared==(id==InfraredMode))return;
         if(id==InfraredMode && !camera.hasInfrared())return;
         infrared=id==InfraredMode;
+        manualAngle=0;
         lens=1;live();break;
     case Switch:{
         unsigned& index=infrared?irDevice:device;
         index=(index+1)%std::max(1u,camera.count());
+        manualAngle=0;
         lens=1;live();break;}
     case Retake:live();break;
     case Mirror:

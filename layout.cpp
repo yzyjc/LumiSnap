@@ -297,6 +297,7 @@ void App::preview(Canvas& c) {
     c.dot(bx,by,hover==Shot?27.f:25.f,source?c.theme.accent:c.theme.line);
     c.icon(I::Camera,bx,by,25,source?c.theme.onAccent:white);
     const float right=bx*1.5f-97;
+    if(source)c.button(RotateCamera,{right+222,by-23,46,46},I::Refresh,L"顺时针旋转画面 90°");
     c.box({right,by-14,46,28},7,c.theme.surface,c.theme.line);
     c.text(L"空格",{right,by-14,46,28},13,c.theme.secondary,false,1);
     c.text(L"拍照",{right+55,by-17,44,34},14,c.theme.secondary);

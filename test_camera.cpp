@@ -21,6 +21,36 @@ int main() {
     run(90,{4,1,5,2,6,3});
     run(180,{6,5,4,3,2,1});
     run(270,{3,6,2,5,1,4});
+    // Same upright portrait target, seen from opposite sides of the tablet.
+    // Mark all four corners so an upside-down or mirrored image fails.
+    const uint32_t leftUp[]={2,4,6,1,3,5};
+    const uint32_t rightUp[]={5,3,1,6,4,2};
+    auto portrait=[&](int facing,unsigned display,const uint32_t* raw) {
+        Format input{3,2,12,cameraAngle(facing,display,0)};
+        auto top=reinterpret_cast<const BYTE*>(raw);
+        copyRows(input,top,12,top,24,dst);
+        assert(dst.width==2 && dst.height==3);
+        for(unsigned i=0;i<6;++i) assert(dst.pixels[i]==0xff000001u+i);
+    };
+    portrait(1,90,rightUp);
+    portrait(-1,90,leftUp);
+    portrait(1,270,leftUp);
+    portrait(-1,270,rightUp);
+    for(int facing:{1,-1,0}) {
+        run(cameraAngle(facing,0,0),{1,2,3,4,5,6});
+        if(facing)run(cameraAngle(facing,180,0),{6,5,4,3,2,1});
+        for(unsigned angle:{0u,90u,180u,270u}) {
+            if(!facing)assert(cameraAngle(facing,angle,0)==0);
+            assert(cameraAngle(facing,angle,90)==(cameraAngle(facing,angle,0)+90)%360);
+        }
+    }
+    Job rotating(nullptr,0,0,true);
+    rotating.facing=1;
+    rotating.display=90;
+    auto pending=std::make_shared<Frame>(Frame{2,2,{0xff000000,0xffaaaaaa,0xffeeeeee,0xffffffff}});
+    rotating.publish(pending,10,0);
+    assert(!rotating.frame && pending);
+    puts("PASS display orientation, front/rear roll, external camera, manual correction and stale frame");
     try {
         copyRows(f, b + 16, -16, b, 27, dst);
         assert(false);
