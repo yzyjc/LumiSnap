@@ -20,6 +20,9 @@ struct Preferences {
     bool edgeLeft=false, edgeFloating=false;
     bool automaticBar() const {return edgeMode==EdgeMode::NoKeyboard || edgeMode==EdgeMode::Tablet;}
     int edgeX=500, edgeY=500; // Position in thousandths of the monitor work area.
+    int shutterX=-1, shutterY=-1; // Thousandths within the preview, negative when docked.
+    bool desktopShutter=false;
+    int desktopX=0,desktopY=0;
     int edgeMonitorX=0, edgeMonitorY=0; // Physical monitor origin in virtual screen coordinates.
 };
 

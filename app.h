@@ -14,7 +14,7 @@
 #include <shellapi.h>
 
 enum class Mode { Home, Preview, Editor };
-enum class Drag { Idle, Ink, Crop, Pan, Region, Toolbar, Scrollbar, Lens, Pinch };
+enum class Drag { Idle, Ink, Crop, Pan, Region, Toolbar, Scrollbar, Lens, Pinch, Shutter };
 constexpr int firstKeyId=0x362;
 constexpr UINT TRAY_EVENT = WM_APP+10, CAMERA_FRAME = WM_APP+11, SHOW_APP = WM_APP+12, EXIT_APP=WM_APP+13;
 constexpr UINT SCROLL_PROGRESS=WM_APP+14, QR_READY=WM_APP+17;
@@ -72,6 +72,16 @@ struct App {
     float lens=1;
     float lensWheel=0;
     ui::Box lensTrack{};
+    ui::Pt shutterOffset{}, shutterPoint{};
+    ui::Pt floatingCenter() const;
+    bool dockingShutter() const;
+    HWND shutterWindow{};
+    bool externalShutter() const;
+    bool outsidePreviewWindow() const;
+    POINT shutterScreen(ui::Pt p) const;
+    void syncShutter();
+    void closeShutter();
+    static LRESULT CALLBACK shutterProc(HWND,UINT,WPARAM,LPARAM);
     void setLens(float value);
     std::shared_ptr<const Frame> source;
     Frame thumbnail;

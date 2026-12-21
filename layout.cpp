@@ -202,7 +202,7 @@ void App::preview(Canvas& c) {
         source=camera.latest();
         if(source)scanCodes();
         else clearCodes();
-        if(!source && (drag==Drag::Lens || drag==Drag::Pinch))abortDrag();
+        if(!source && (drag==Drag::Lens || drag==Drag::Pinch || pressed==Shot || pressed==FloatingShot))abortDrag();
     }
     const float w=c.w,h=c.h;
     const auto error=camera.error(), name=camera.name();
@@ -247,7 +247,25 @@ void App::preview(Canvas& c) {
         c.box({20,81,held?124.f:87.f,30},15,opacity(c.theme.inverse,220));
         c.dot(36,96,4,held?gold:0xff60e4aa);
         c.text(held?L"已保留上一帧":L"预览中",{48,81,held?92.f:55.f,30},13,white);
+        const bool moving=drag==Drag::Shutter;
+        const bool floating=!externalShutter() && (moving || (prefs.shutterX>=0 && prefs.shutterY>=0));
+        const Pt center=floatingCenter();
+        const float x=center.X,y=center.Y;
+        if(floating && qrChoice<0)
+            c.link(FloatingShot,{x-35,y-35,70,70},L"轻点拍照，拖动移位，拖回底部快门收起");
         drawCodes(c,image,area);
+        if(floating && qrChoice<0) {
+            c.dot(x,y+2,35,0x40000000);
+            c.dot(x,y,32,opacity(c.theme.inverse,130),white,2.5f);
+            c.dot(x,y,hover==FloatingShot || moving?27.f:25.f,opacity(c.theme.accent,232));
+            c.icon(I::Camera,x,y,25,c.theme.onAccent);
+        }
+        if(moving) {
+            const bool dock=dockingShutter();
+            c.dot(w/2,bottom+49,40,c.theme.soft,c.theme.ink,dock?3.f:1.f);
+            c.box({w/2-78,bottom-47,156,32},12,opacity(c.theme.inverse,230));
+            c.text(dock?L"松手收起":L"拖回底部快门收起",{w/2-78,bottom-47,156,32},13,white,true,1);
+        }
     } else {
         c.icon(I::Camera,w/2,cy-48,43,c.theme.light);
         c.text(error.empty()?(infrared?L"正在等待有效红外画面…":L"正在连接摄像头…"):error,
@@ -257,7 +275,7 @@ void App::preview(Canvas& c) {
     const float bx=w/2, by=bottom+49;
     lensTrack={};
     if(source) {
-        c.link(Shot,{bx-38,by-38,76,76});
+        c.link(Shot,{bx-38,by-38,76,76},L"轻点拍照，可拖到取景区或窗口外");
         const float left=std::max(22.f,bx/2-154);
         Box value{left,by-20,66,40};
         c.link(LensReset,value,L"恢复 1 倍取景");

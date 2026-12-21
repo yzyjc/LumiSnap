@@ -111,7 +111,40 @@ void App::key(UINT vk) {
         }
     }
 }
+POINT App::shutterScreen(Pt p) const {
+    POINT pt{LONG(std::lround(p.X*scale)),LONG(std::lround(p.Y*scale))};
+    if(hwnd)ClientToScreen(hwnd,&pt);
+    return pt;
+}
+bool App::outsidePreviewWindow() const {
+    return shutterPoint.X<0 || shutterPoint.X>=area.Width || shutterPoint.Y<0 ||
+           shutterPoint.Y>=area.GetBottom()+98;
+}
+bool App::externalShutter() const {
+    if(drag!=Drag::Shutter)return prefs.desktopShutter;
+    return prefs.desktopShutter || outsidePreviewWindow();
+}
+Pt App::floatingCenter() const {
+    if(prefs.desktopShutter && shutterWindow) {
+        RECT r{};GetWindowRect(shutterWindow,&r);
+        POINT pt{(r.left+r.right)/2,(r.top+r.bottom)/2};
+        ScreenToClient(hwnd,&pt);
+        return {pt.x/scale,pt.y/scale};
+    }
+    const float w=std::max(1.f,area.Width-80),h=std::max(1.f,area.Height-80);
+    const float x=area.X+40,y=area.Y+40;
+    if(drag==Drag::Shutter)
+        return {std::clamp(shutterPoint.X-x,0.f,w)+x,std::clamp(shutterPoint.Y-y,0.f,h)+y};
+    return {x+w*prefs.shutterX/1000,y+h*prefs.shutterY/1000};
+}
+bool App::dockingShutter() const {
+    return std::hypot(shutterPoint.X-area.Width/2,shutterPoint.Y-area.GetBottom()-49)<54;
+}
 int App::hit(Pt p) {
+    if(shutterWindow && IsWindowVisible(shutterWindow) && mode==Mode::Preview && source) {
+        RECT r{};
+        if(GetWindowRect(shutterWindow,&r) && PtInRect(&r,shutterScreen(p)))return FloatingShot;
+    }
     for(auto& h:hits)if(h.box.Contains(p))return h.id;
     return None;
 }
@@ -198,7 +231,11 @@ void App::down(Pt p,float pressure,bool erase,bool hand) {
     if(!hand && (pressed=hit(p))!=None) {
         if(!pointer)SetCapture(hwnd);
         showTip=false;
-        if(pressed==LensSlider) {
+        if(pressed==Shot || pressed==FloatingShot) {
+            anchor=p;
+            const Pt center=pressed==Shot?Pt{area.Width/2,area.GetBottom()+49}:floatingCenter();
+            shutterOffset={p.X-center.X,p.Y-center.Y};
+        } else if(pressed==LensSlider) {
             pressed=None;
             drag=Drag::Lens;
             move(p);
@@ -242,6 +279,14 @@ void App::down(Pt p,float pressure,bool erase,bool hand) {
 }
 void App::move(Pt p,float pressure) {
     if(palette.active()){paletteMove(p);return;}
+    if(pressed==Shot || pressed==FloatingShot) {
+        if(drag==Drag::Shutter || std::hypot(p.X-anchor.X,p.Y-anchor.Y)>=10) {
+            drag=Drag::Shutter;
+            shutterPoint={p.X-shutterOffset.X,p.Y-shutterOffset.Y};
+            refresh();
+        }
+        return;
+    }
     const Pt previous=cursor;
     if(mode==Mode::Editor && !pendingExit && (overlay || drag==Drag::Idle))cursor=p;
     if(drag==Drag::Region) {
@@ -303,6 +348,25 @@ void App::move(Pt p,float pressure) {
 void App::up(Pt p,float pressure) {
     if(palette.active()){paletteUp(p);return;}
     int id=pressed;
+    if(id==Shot || id==FloatingShot) {
+        move(p,pressure);
+        if(drag==Drag::Shutter) {
+            const bool dock=dockingShutter();
+            if(source && (id==FloatingShot || (!dock && (area.Contains(shutterPoint) || outsidePreviewWindow())))) {
+                prefs.desktopShutter=!dock && outsidePreviewWindow();
+                const auto center=floatingCenter();
+                const auto screen=shutterScreen(shutterPoint);
+                prefs.desktopX=prefs.desktopShutter?screen.x:0;
+                prefs.desktopY=prefs.desktopShutter?screen.y:0;
+                prefs.shutterX=dock || prefs.desktopShutter?-1:int(std::round(1000*(center.X-area.X-40)/std::max(1.f,area.Width-80)));
+                prefs.shutterY=dock || prefs.desktopShutter?-1:int(std::round(1000*(center.Y-area.Y-40)/std::max(1.f,area.Height-80)));
+                if(!files.save(prefs))notify(L"快门位置本次有效，无法写入 Data 文件夹",true);
+            }
+            drag=Drag::Idle;
+            hits.clear();
+            id=None;
+        }
+    }
     pressed=0;
     if(drag!=Drag::Idle)move(p,pressure);
     if(drag==Drag::Region) {
@@ -548,6 +612,7 @@ void App::expand() {
     refresh();
 }
 void App::release() {
+    closeShutter();
     if(palette.active())closePalette(false);
     endText(false);
     clearCodes();
@@ -609,6 +674,7 @@ void App::launch(bool webcam) {
     } else capture();
 }
 void App::live() {
+    closeShutter();
     clearCodes();
     abortDrag();
     frameReady=false;
@@ -633,6 +699,7 @@ void App::setLens(float value) {
     refresh();
 }
 void App::edit(const std::shared_ptr<const Frame>& frame,bool fromCamera) {
+    closeShutter();
     clearCodes();
     frameReady=false;
     source=frame;
@@ -766,7 +833,7 @@ void App::invoke(int id) {
     case Power:DestroyWindow(hwnd);return;
     case Expand:expand();break;
     case Minimize:ShowWindow(hwnd,SW_MINIMIZE);break;
-    case Shot:
+    case FloatingShot:case Shot:
         if(mode==Mode::Preview && drag==Drag::Idle && !pointer && !pressed) {
             // A newer valid IR exposure may be queued behind the last paint.
             const auto frame=infrared?camera.latest():source;

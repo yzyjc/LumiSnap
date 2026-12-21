@@ -1,4 +1,6 @@
 #include "app.h"
+#include "surface.h"
+#include <shellscalingapi.h>
 #include <windowsx.h>
 #include <dwmapi.h>
 #include <psapi.h>
@@ -100,6 +102,92 @@ bool App::touch(UINT m,UINT id,Pt p,bool canceled) {
     return true;
 }
 
+LRESULT CALLBACK App::shutterProc(HWND h,UINT m,WPARAM w,LPARAM l) {
+    if(m==WM_NCCREATE)SetWindowLongPtrW(h,GWLP_USERDATA,
+        reinterpret_cast<LONG_PTR>(reinterpret_cast<CREATESTRUCTW*>(l)->lpCreateParams));
+    auto self=reinterpret_cast<App*>(GetWindowLongPtrW(h,GWLP_USERDATA));
+    if(m==WM_MOUSEACTIVATE)return MA_NOACTIVATE;
+    if(m==WM_CLOSE)return 0;
+    if(self && self->mode==Mode::Preview && self->source) {
+        switch(m) {
+        case WM_POINTERDOWN:case WM_POINTERUPDATE:case WM_POINTERUP:
+        case WM_POINTERCAPTURECHANGED:case 0x02CC:
+            return SendMessageW(self->hwnd,m,w,l);
+        case WM_LBUTTONDOWN:{
+            if(self->pointer || self->pressed || self->drag!=Drag::Idle)return 0;
+            POINT pt{GET_X_LPARAM(l),GET_Y_LPARAM(l)};
+            MapWindowPoints(h,self->hwnd,&pt,1);
+            SetForegroundWindow(self->hwnd);
+            // The main window owns mouse capture, including outside its bounds.
+            return SendMessageW(self->hwnd,m,w,MAKELPARAM(pt.x,pt.y));
+        }
+        }
+    }
+    return DefWindowProcW(h,m,w,l);
+}
+
+void App::closeShutter() {
+    if(shutterWindow) {
+        HWND old=shutterWindow;
+        shutterWindow=nullptr;
+        DestroyWindow(old);
+    }
+}
+
+void App::syncShutter() {
+    if(mode!=Mode::Preview || !source || qrChoice>=0 || !externalShutter() ||
+       !IsWindowVisible(hwnd) || IsIconic(hwnd)) {
+        closeShutter();
+        return;
+    }
+    POINT point=drag==Drag::Shutter?shutterScreen(shutterPoint):POINT{prefs.desktopX,prefs.desktopY};
+    const auto monitor=MonitorFromPoint(point,MONITOR_DEFAULTTONEAREST);
+    MONITORINFO info{sizeof(info)};
+    if(!GetMonitorInfoW(monitor,&info))return;
+    UINT dx=96,dy=96;
+    GetDpiForMonitor(monitor,MDT_EFFECTIVE_DPI,&dx,&dy);
+    const int size=MulDiv(76,dx,96);
+    const auto& work=info.rcWork;
+    POINT dest{std::clamp(point.x,work.left+size/2,std::max(work.left+size/2,work.right-size+size/2))-size/2,
+               std::clamp(point.y,work.top+size/2,std::max(work.top+size/2,work.bottom-size+size/2))-size/2};
+    if(!shutterWindow) {
+        WNDCLASSW wc{};
+        wc.hInstance=module;
+        wc.lpfnWndProc=shutterProc;
+        wc.lpszClassName=L"LumiSnap.Shutter";
+        wc.hCursor=LoadCursorW(nullptr,IDC_HAND);
+        if(!RegisterClassW(&wc) && GetLastError()!=ERROR_CLASS_ALREADY_EXISTS)return;
+        shutterWindow=CreateWindowExW(WS_EX_LAYERED|WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE|WS_EX_TOPMOST,
+            wc.lpszClassName,L"移动快门",WS_POPUP,dest.x,dest.y,size,size,hwnd,nullptr,module,this);
+        if(!shutterWindow)return;
+    }
+    RECT r{};
+    if(IsWindowVisible(shutterWindow) && GetWindowRect(shutterWindow,&r) && r.right-r.left==size) {
+        if(r.left!=dest.x || r.top!=dest.y)
+            SetWindowPos(shutterWindow,nullptr,dest.x,dest.y,0,0,SWP_NOACTIVATE|SWP_NOZORDER|SWP_NOSIZE);
+        return;
+    }
+    Surface frame(size,size);
+    if(!frame.previous || !frame.bits)return;
+    {
+        Gdiplus::Bitmap bitmap(size,size,size*4,PixelFormat32bppPARGB,static_cast<BYTE*>(frame.bits));
+        Gdiplus::Graphics g(&bitmap);
+        g.Clear(0);
+        std::vector<ui::Hit> unused;
+        ui::Canvas c(g,unused,0,size,size,size/76.f);
+        c.theme=ui::themeFor(prefs.themeColor);
+        c.dot(38,40,35,0x50000000);
+        c.dot(38,38,32,ui::opacity(c.theme.inverse,150),ui::white,2.5f);
+        c.dot(38,38,25,ui::opacity(c.theme.accent,235));
+        c.icon(ui::Glyph::Camera,38,38,25,c.theme.onAccent);
+    }
+    POINT origin{};
+    SIZE dimensions{size,size};
+    BLENDFUNCTION blend{AC_SRC_OVER,0,255,AC_SRC_ALPHA};
+    if(UpdateLayeredWindow(shutterWindow,nullptr,&dest,&dimensions,frame.dc,&origin,0,&blend,ULW_ALPHA))
+        ShowWindow(shutterWindow,SW_SHOWNOACTIVATE);
+}
+
 void App::paint() {
     PAINTSTRUCT ps{};
     HDC dc=BeginPaint(hwnd,&ps);
@@ -147,6 +235,7 @@ void App::paint() {
         SetDIBitsToDevice(dc,0,0,w,h,0,0,0,h,buffer.data(),&info,DIB_RGB_COLORS);
     }
     EndPaint(hwnd,&ps);
+    if(mode==Mode::Preview || shutterWindow)syncShutter();
 }
 LRESULT CALLBACK App::proc(HWND h,UINT m,WPARAM w,LPARAM l) {
     App* app=reinterpret_cast<App*>(GetWindowLongPtrW(h,GWLP_USERDATA));
@@ -434,6 +523,7 @@ LRESULT App::handle(UINT m,WPARAM w,LPARAM l) {
         KillTimer(hwnd,w);refresh();return 0;
     case WM_CLOSE:invoke(ui::Close);return 0;
     case WM_DESTROY:{
+        closeShutter();
         KillTimer(hwnd,TIMER_MEMORY);
         if(palette.active())closePalette(false);
         endText(false);

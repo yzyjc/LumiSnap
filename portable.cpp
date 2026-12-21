@@ -105,6 +105,11 @@ Preferences Portable::read() const {
         else if(key=="EdgeY" && v>=0 && v<=1000)p.edgeY=v;
         else if(key=="EdgeMonitorX")p.edgeMonitorX=v;
         else if(key=="EdgeMonitorY")p.edgeMonitorY=v;
+        else if(key=="ShutterX" && v>=0 && v<=1000)p.shutterX=v;
+        else if(key=="ShutterY" && v>=0 && v<=1000)p.shutterY=v;
+        else if(key=="DesktopShutter")p.desktopShutter=v==1;
+        else if(key=="DesktopX")p.desktopX=v;
+        else if(key=="DesktopY")p.desktopY=v;
     }
     return p;
 }
@@ -114,10 +119,12 @@ bool Portable::save(const Preferences& p) const {
     int len=sprintf_s(buf,"[LumiSnap]\r\nScreen=%u,%u\r\nCamera=%u,%u\r\nColor=%d\r\nSize=%d\r\n"
         "EdgeMode=%d\r\nEdgeLeft=%d\r\nEdgeFloating=%d\r\n"
         "EdgeX=%d\r\nEdgeY=%d\r\nEdgeMonitorX=%d\r\nEdgeMonitorY=%d\r\n"
-        "CustomColor=%06X\r\nThemeColor=%06X\r\n",
+        "CustomColor=%06X\r\nThemeColor=%06X\r\nShutterX=%d\r\nShutterY=%d\r\n"
+        "DesktopShutter=%d\r\nDesktopX=%d\r\nDesktopY=%d\r\n",
         p.hotkey[0].mods,p.hotkey[0].key,p.hotkey[1].mods,p.hotkey[1].key,p.color,p.thickness,
         int(p.edgeMode),int(p.edgeLeft),int(p.edgeFloating),
-        p.edgeX,p.edgeY,p.edgeMonitorX,p.edgeMonitorY,p.customColor&0xFFFFFFu,p.themeColor&0xFFFFFFu);
+        p.edgeX,p.edgeY,p.edgeMonitorX,p.edgeMonitorY,p.customColor&0xFFFFFFu,p.themeColor&0xFFFFFFu,
+        p.shutterX,p.shutterY,int(p.desktopShutter),p.desktopX,p.desktopY);
     if (len<=0) return false;
     const auto data=directory+L"\\Data";
     if(!localFolder(data,true))return false;

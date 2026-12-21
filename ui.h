@@ -44,7 +44,7 @@ enum Id {
     Expand, Minimize, KeepEditing, Discard, Dismiss, BarHandle, LongShot, ScrollDone, ScrollCancel,
     Mirror, BarAlways, BarAuto, BarTablet, BarOff, Hand, Magnify, ColorMode, InfraredMode, Color0=50, Size0=60,
     Theme0=63, ThemePick=69,
-    LensMinus=70, LensPlus, LensReset, LensSlider,
+    LensMinus=70, LensPlus, LensReset, LensSlider, FloatingShot,
     TextTool, TextAccept, TextCancel, ScanQr, CustomColor, WideShot, QrCopy=100, QrOpen, QrItem0
 };
 struct Hit { Box box; int id; std::wstring tip; };

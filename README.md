@@ -1,8 +1,8 @@
-# 拾光 LumiSnap 1.8.3
+# 拾光 LumiSnap 1.8.5
 
 Windows 10 / 11 x64 的便携截图与相机标注工具。使用 C++20 和原生 Win32 API，界面为中文，运行时无需安装 Visual Studio 或 .NET。
 
-[下载 Windows x64 便携版](https://github.com/yzyjc/LumiSnap/releases/latest) · [源码构建](#源码构建) · [MIT 许可证](LICENSE)
+[下载 Windows x64 便携版](https://github.com/yzyjc/LumiSnap/releases/latest) · [源码构建](#源码构建) · [MIT + NO CLAUDE 许可证](LICENSE)
 
 ## 开始使用
 
@@ -116,6 +116,10 @@ HDR 屏幕优先使用 DXGI 高精度桌面捕获，按每台显示器的 Window
 
 拾光只使用 Windows 驱动向普通应用公开的红外视频流。它不读取 Windows Hello 的人脸模板，也不更改登录设置。画面显示近红外亮度，无法测温。部分设备只向系统登录功能提供红外画面，这时可以切回彩色继续使用。接入多个同类设备时，可用「切换设备」选择。
 
+## 移动快门
+
+按住底部快门，拖到取景区或相机窗口外松手，即可放置独立快门。轻点任一快门拍照，拖动独立快门移位，拖回底部快门松手即可收起。窗口内按取景区比例定位，窗口外按桌面位置定位，可拖到另一块屏幕。位置保存在程序目录的 `Data\LumiSnap.ini` 中，下次打开相机时自动恢复。拍照或退出预览时，桌面快门会一起隐藏。
+
 ## 相机变焦
 
 在预览画面上双指缩放或滚动鼠标滚轮，也可以拖动快门左边的滑杆。点「−」「＋」每次调节 0.1 倍，点击倍率恢复 1.0×。重拍会沿用倍率，切换设备或关闭后重新打开会恢复 1.0×。只有按下快门、空格或 Enter 才会拍照。
@@ -165,9 +169,9 @@ HDR 屏幕优先使用 DXGI 高精度桌面捕获，按每台显示器的 Window
 - 摄像头无画面时，检查物理遮挡、设备占用、Windows 相机隐私设置中的桌面应用权限，以及系统是否具备媒体功能。允许后点击「重试」。
 - 安全桌面、受保护视频或部分独占全屏内容可能无法截图。游戏可尝试无边框窗口模式。
 
-## 开源许可
+## 许可与第三方组件
 
-拾光的自有代码及文档采用 [MIT 许可证](LICENSE)。分发源码或程序时，请保留相应的版权和许可声明。
+从 v1.8.5 起，拾光的自有代码及文档采用 [MIT + NO CLAUDE 许可证（MITNC-1.0）](LICENSE)。该许可对 Anthropic 及相关方设有限制，具体范围以许可全文为准。许可模板来自 [the-shop/mitnc](https://github.com/the-shop/mitnc)。已发布的 [v1.8.3](https://github.com/yzyjc/LumiSnap/blob/v1.8.3/LICENSE) 仍保留原 MIT 许可。
 
 二维码识别使用 [Daniel Beer 的 quirc](https://github.com/dlbeer/quirc/tree/92ebeb5430247769c13c7836e6855fd75b75c850)。源码包的 `third_party/quirc` 包含库源码、版本信息与 ISC 许可。构建时静态链接，许可文本也随程序嵌入，无需额外安装运行库或联网下载。
 
