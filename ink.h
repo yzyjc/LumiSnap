@@ -6,7 +6,7 @@
 #include <string>
 #include <vector>
 
-enum class Tool { Pen, Rect, Ellipse, Eraser };
+enum class Tool { Pen, Line, Rect, Ellipse, Eraser, Triangle, Circle };
 
 // Coordinates and brush diameters are in source pixels. The backdrop never
 // enters this class, so erasing and undoing cannot change the original image.
@@ -26,6 +26,9 @@ public:
     void reset(int width, int height);
     void begin(Tool tool, uint32_t argb, float size, float x, float y, float pressure = 1.f);
     void move(float x, float y, float pressure = 1.f, bool constrain = false);
+    Tool snapShape(float tolerance=0);
+    bool freehand() const { return active() && pending.tool==Tool::Pen; }
+    bool fitted() const { return snapped.replaces; }
     void end();
     void cancel();
     bool active() const { return !pending.points.empty(); }
@@ -42,14 +45,19 @@ private:
         Tool tool = Tool::Pen;
         uint32_t color = 0;
         std::vector<Point> points;
+        bool replaces=false;
+        float rotation=0;
         std::unique_ptr<Label> label;
         bool clears() const { return !label && points.empty(); }
-        bool shape() const { return tool == Tool::Rect || tool == Tool::Ellipse; }
+        bool shape() const { return tool!=Tool::Pen && tool!=Tool::Eraser; }
     };
 
     int width = 0, height = 0;
     float diameter = 0;
-    Stroke pending;
+    Stroke pending,snapped;
+    Point fitStart[4]{},pivot{};
+    float fitRotation=0,fitTolerance=0;
+    void adjustShape(float x,float y);
     std::vector<Stroke> history;
     size_t cursor = 0;
 

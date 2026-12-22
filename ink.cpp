@@ -152,8 +152,21 @@ void Ink::drawShape(Gdiplus::Graphics& g, const Stroke& s) {
     pen.SetLineJoin(Gdiplus::LineJoinRound);
     g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
     g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeDefault);
-    if (s.tool == Tool::Rect) g.DrawRectangle(&pen, r);
-    else g.DrawEllipse(&pen, r);
+    if (s.tool == Tool::Line) {
+        pen.SetLineCap(Gdiplus::LineCapRound,Gdiplus::LineCapRound,Gdiplus::DashCapRound);
+        g.DrawLine(&pen,a.x,a.y,b.x,b.y);
+    } else if(s.tool==Tool::Triangle || (s.tool==Tool::Rect && s.replaces)) {
+        Gdiplus::PointF corners[4];
+        for(size_t i=0;i<s.points.size();++i)corners[i]={s.points[i].x,s.points[i].y};
+        g.DrawPolygon(&pen,corners,int(s.points.size()));
+    } else if (s.tool == Tool::Rect) g.DrawRectangle(&pen, r);
+    else if(s.rotation!=0) {
+        const auto state=g.Save();
+        g.TranslateTransform((a.x+b.x)/2,(a.y+b.y)/2);
+        g.RotateTransform(s.rotation);
+        g.DrawEllipse(&pen,-r.Width/2,-r.Height/2,r.Width,r.Height);
+        g.Restore(state);
+    } else g.DrawEllipse(&pen, r);
 }
 
 void Ink::begin(Tool tool, uint32_t argb, float size, float x, float y, float pressure) {
@@ -169,10 +182,21 @@ void Ink::begin(Tool tool, uint32_t argb, float size, float x, float y, float pr
 
 void Ink::move(float x, float y, float pressure, bool constrain) {
     if (!active()) return;
+    if (snapped.replaces) { adjustShape(x,y); return; }
     auto& points = pending.points;
     if (pending.shape()) {
         const Point a = points.front();
-        if (constrain) {
+        if (constrain && pending.tool==Tool::Line) {
+            const float dx=x-a.x,dy=y-a.y;
+            constexpr float threshold=.41421356f; // tan(22.5 degrees)
+            if (std::abs(dy)<=std::abs(dx)*threshold) y=a.y;
+            else if (std::abs(dx)<=std::abs(dy)*threshold) x=a.x;
+            else {
+                const float side=(std::abs(dx)+std::abs(dy))*.5f;
+                x=a.x+std::copysign(side,dx);
+                y=a.y+std::copysign(side,dy);
+            }
+        } else if (constrain) {
             const float side = std::max(std::abs(x - a.x), std::abs(y - a.y));
             x = a.x + std::copysign(side, x - a.x);
             y = a.y + std::copysign(side, y - a.y);
@@ -189,6 +213,141 @@ void Ink::move(float x, float y, float pressure, bool constrain) {
     }
 }
 
+Tool Ink::snapShape(float tolerance) {
+    if(!freehand() || snapped.replaces)return snapped.tool;
+    const auto& raw=pending.points;
+    if(raw.size()<2)return Tool::Pen;
+    const float radius=diameter/2;
+    auto point=[&](float x,float y){return Point{x,y,radius};};
+    auto dist=[](Point a,Point b){return std::hypot(a.x-b.x,a.y-b.y);};
+    auto deviation=[&](Point a,Point b,Point p) {
+        const float x=b.x-a.x,y=b.y-a.y;
+        float t=((p.x-a.x)*x+(p.y-a.y)*y)/std::max(.0001f,x*x+y*y);
+        t=std::clamp(t,0.f,1.f);
+        return dist(p,point(a.x+t*x,a.y+t*y));
+    };
+    auto accept=[&](Tool kind,std::initializer_list<Point> points,float rotation=0.f) {
+        snapped.points=points;
+        snapped.tool=kind;
+        snapped.color=pending.color;
+        snapped.rotation=rotation;
+        snapped.replaces=true;
+        std::copy(points.begin(),points.end(),fitStart);
+        fitRotation=rotation;
+        fitTolerance=tolerance;
+        pivot=fitStart[0];
+        if(kind!=Tool::Line) {
+            pivot={};
+            for(auto p:points){pivot.x+=p.x;pivot.y+=p.y;}
+            pivot.x/=float(points.size());pivot.y/=float(points.size());
+        }
+        rebuild();
+        return kind;
+    };
+    float length=0;
+    for(size_t i=1;i<raw.size();++i)length+=dist(raw[i-1],raw[i]);
+    const float gap=dist(raw.front(),raw.back());
+    if(length<std::max(16.f,diameter*3))return Tool::Pen;
+    if(gap>.88f*length) {
+        for(auto p:raw)if(deviation(raw.front(),raw.back(),p)>std::max(1.6f,gap*.052f))return Tool::Pen;
+        return accept(Tool::Line,{point(raw.front().x,raw.front().y),point(raw.back().x,raw.back().y)});
+    }
+    if(gap>.09f*length || raw.size()<4)return Tool::Pen;
+
+    // Uniform arc length keeps slow corners and pen jitter from dominating the fit.
+    constexpr int n=96;
+    Point pts[n];
+    size_t k=0;
+    float travelled=0;
+    double mx=0,my=0;
+    for(int i=0;i<n;++i) {
+        const float at=(length+gap)*i/n;
+        while(k+1<raw.size() && travelled+dist(raw[k],raw[k+1])<at) {
+            travelled+=dist(raw[k],raw[k+1]);++k;
+        }
+        auto a=raw[k],b=raw[(k+1)%raw.size()];
+        float t=std::clamp((at-travelled)/std::max(.0001f,dist(a,b)),0.f,1.f);
+        pts[i]=point(a.x+t*(b.x-a.x),a.y+t*(b.y-a.y));
+        mx+=pts[i].x;my+=pts[i].y;
+    }
+    mx/=n;my/=n;
+    float span=0,area=0;
+    int corners[5]{};
+    double xx=0,yy=0,xy=0;
+    for(int i=0;i<n;++i) {
+        auto a=pts[i],b=pts[(i+1)%n];
+        const double x=a.x-mx,y=a.y-my;
+        xx+=x*x;yy+=y*y;xy+=x*y;
+        area+=float(x*(b.y-my)-y*(b.x-mx));
+        for(int j=i+1;j<n;++j) {
+            float d=dist(a,pts[j]);
+            if(d>span){span=d;corners[0]=i;corners[1]=j;}
+        }
+    }
+    if(span<std::max(16.f,diameter*2) || length>4.3f*span ||
+       gap>.26f*span || std::abs(area)<.23f*span*span)return Tool::Pen;
+
+    // Split the worst edge until the closed path has three or four straight sides.
+    for(int count=2;count<=4;++count) {
+        float worst=0,sum=0;
+        int split=0;
+        for(int j=0;j<count;++j) {
+            const int start=corners[j],end=j+1<count?corners[j+1]:corners[0]+n;
+            for(int i=start+1;i<end;++i) {
+                float d=deviation(pts[start],pts[end%n],pts[i%n]);
+                sum+=d*d;
+                if(d>worst){worst=d;split=i%n;}
+            }
+        }
+        if(count>=3 && worst<.078f*span && sum<n*.00145f*span*span) {
+            auto a=pts[corners[0]],b=pts[corners[1]],c=pts[corners[2]];
+            if(count==3 && std::min({dist(a,b),dist(b,c),dist(c,a)})>.22f*span)
+                return accept(Tool::Triangle,{a,b,c});
+            if(count==4) {
+                auto d=pts[corners[3]];
+                // Average opposite edges, then project the second axis onto the normal.
+                float u=(b.x-a.x+c.x-d.x)/4,v=(b.y-a.y+c.y-d.y)/4;
+                const float w=std::hypot(u,v);
+                if(w<.085f*span)break;
+                float h=((d.y-a.y+c.y-b.y)*u-(d.x-a.x+c.x-b.x)*v)/(4*w);
+                const float x=(a.x+b.x+c.x+d.x)/4,y=(a.y+b.y+c.y+d.y)/4;
+                const float dx=-v*h/w,dy=u*h/w;
+                auto p=point(x-u-dx,y-v-dy),q=point(x+u-dx,y+v-dy);
+                auto r=point(x+u+dx,y+v+dy),s=point(x-u+dx,y-v+dy);
+                if(std::abs(h)>.085f*span &&
+                   std::max({dist(p,a),dist(q,b),dist(r,c),dist(s,d)})<.088f*span)
+                    return accept(Tool::Rect,{p,q,r,s});
+            }
+        }
+        if(count==4 || worst==0)break;
+        int j=count;
+        while(j && corners[j-1]>split){corners[j]=corners[j-1];--j;}
+        corners[j]=split;
+    }
+    // Principal axes allow a tilted ellipse. Measure error in unit-circle coordinates.
+    if(raw.size()<10)return Tool::Pen;
+    const float angle=float(.5*std::atan2(2*xy,xx-yy));
+    const float co=std::cos(angle),si=std::sin(angle);
+    float a=0,b=0;
+    for(auto& p:pts) {
+        const float x=float(p.x-mx),y=float(p.y-my);
+        p=point(x*co+y*si,y*co-x*si);
+        a=std::max(a,std::abs(p.x));b=std::max(b,std::abs(p.y));
+    }
+    if(b<std::max(6.f,a*.18f) || a<6)return Tool::Pen;
+    const bool circle=std::min(a,b)>.84f*std::max(a,b);
+    if(circle)a=b=(a+b)/2;
+    float error=0;
+    for(auto p:pts) {
+        float e=std::hypot(p.x/a,p.y/b)-1;
+        if(std::abs(e)>.25f)return Tool::Pen;
+        error+=e*e;
+    }
+    if(error>n*.011f || std::abs(area)<5.0f*a*b)return Tool::Pen;
+    return accept(circle?Tool::Circle:Tool::Ellipse,
+        {point(float(mx)-a,float(my)-b),point(float(mx)+a,float(my)+b)},circle?0:angle*57.29578f);
+}
+
 void Ink::commit(Stroke&& s) {
     history.resize(cursor);
     history.push_back(std::move(s));
@@ -197,9 +356,17 @@ void Ink::commit(Stroke&& s) {
 
 void Ink::end() {
     if (!active()) return;
+    if(snapped.replaces) {
+        replay(snapped);
+        commit(std::move(pending));
+        commit(std::move(snapped));
+        pending={};snapped={};
+        return;
+    }
     if (pending.shape()) {
         const auto a = pending.points.front(), b = pending.points.back();
-        if (a.x == b.x || a.y == b.y) { cancel(); return; }
+        const bool empty=pending.tool==Tool::Line ? (a.x==b.x && a.y==b.y) : (a.x==b.x || a.y==b.y);
+        if (empty) { cancel(); return; }
         replay(pending);
     }
     commit(std::move(pending));
@@ -208,8 +375,42 @@ void Ink::end() {
 
 void Ink::cancel() {
     if (!active()) return;
-    if (!pending.shape()) rebuild();
-    pending = {};
+    if (!pending.shape() && !snapped.replaces) rebuild();
+    pending = {};snapped={};
+}
+
+void Ink::adjustShape(float x,float y) {
+    // Always transform the initial fit, never the last preview. Returning to
+    // the hold point restores the exact geometry even after many rotations.
+    const auto start=pending.points.back();
+    auto& points=snapped.points;
+    if(std::hypot(x-start.x,y-start.y)<=fitTolerance) {
+        std::copy_n(fitStart,points.size(),points.begin());
+        snapped.rotation=fitRotation;
+        return;
+    }
+    if(snapped.tool==Tool::Line) {
+        points[1]={x,y,fitStart[1].radius};
+        return;
+    }
+    const float ax=start.x-pivot.x,ay=start.y-pivot.y;
+    const float bx=x-pivot.x,by=y-pivot.y;
+    const float initial=std::hypot(ax,ay),current=std::hypot(bx,by);
+    if(initial<.001f)return;
+    const float factor=std::max(current,1.f)/initial;
+    const float dot=current<.001f?1.f:(ax*bx+ay*by)/(initial*current);
+    const float cross=current<.001f?0.f:(ax*by-ay*bx)/(initial*current);
+    const bool oval=snapped.tool==Tool::Ellipse || snapped.tool==Tool::Circle;
+    // An ellipse stores an unrotated bounding box and a separate angle.
+    if(snapped.tool==Tool::Ellipse)
+        snapped.rotation=fitRotation+std::atan2(cross,dot)*57.29578f;
+    const float u=oval?factor:factor*dot;
+    const float v=oval?0.f:factor*cross;
+    for(size_t i=0;i<points.size();++i) {
+        const float dx=fitStart[i].x-pivot.x,dy=fitStart[i].y-pivot.y;
+        points[i].x=pivot.x+u*dx-v*dy;
+        points[i].y=pivot.y+v*dx+u*dy;
+    }
 }
 
 void Ink::replay(const Stroke& s) {
@@ -229,7 +430,10 @@ void Ink::replay(const Stroke& s) {
             include(r.GetRight(),r.GetBottom(),0);
         } else {
             drawShape(g, s);
-            for (auto p : s.points) include(p.x, p.y, p.radius);
+            if(s.rotation!=0) {
+                auto a=s.points.front(),b=s.points.back();
+                include((a.x+b.x)/2,(a.y+b.y)/2,std::max(b.x-a.x,b.y-a.y)/2+a.radius);
+            } else for (auto p : s.points) include(p.x, p.y, p.radius);
         }
     } else {
         Point previous = s.points.front();
@@ -246,7 +450,9 @@ void Ink::rebuild() {
     damage = bounds = {};
     size_t first = cursor;
     while (first && !history[first - 1].clears()) --first;
-    for (size_t i = first; i < cursor; ++i) replay(history[i]);
+    // The raw stroke stays one undo step below the fitted shape.
+    for (size_t i = first; i < cursor; ++i)
+        if(i+1==cursor || !history[i+1].replaces)replay(history[i]);
 }
 
 void Ink::undo() {
@@ -255,7 +461,10 @@ void Ink::undo() {
 }
 
 void Ink::redo() {
-    if (!active() && canRedo()) replay(history[cursor++]);
+    if (!active() && canRedo()) {
+        if(history[cursor++].replaces)rebuild();
+        else replay(history[cursor-1]);
+    }
 }
 
 void Ink::clear() {
@@ -317,6 +526,7 @@ void Ink::paint(Gdiplus::Graphics& g, Gdiplus::RectF dest, bool resizing) {
     g.TranslateTransform(dest.X, dest.Y);
     g.ScaleTransform(dest.Width / width, dest.Height / height);
     if (!IsRectEmpty(&bounds)) paintLayer(g,resizing);
-    if (active() && pending.shape()) drawShape(g, pending);
+    if (snapped.replaces)drawShape(g,snapped);
+    else if (active() && pending.shape()) drawShape(g, pending);
     g.Restore(saved);
 }

@@ -21,6 +21,7 @@ constexpr UINT SCROLL_PROGRESS=WM_APP+14, QR_READY=WM_APP+17;
 constexpr UINT_PTR TIMER_NOTE=11, TIMER_TIP=12, TIMER_TRAY=13, TIMER_KEYS=14, TIMER_ZOOM=15;
 constexpr UINT_PTR TIMER_MEMORY=16;
 constexpr UINT_PTR TIMER_CAMERAS=18;
+constexpr UINT_PTR TIMER_SHAPE=19;
 constexpr UINT CAMERA_DEVICES=WM_APP+18;
 constexpr UINT_PTR TIMER_PREVIEW=17;
 constexpr wchar_t windowClass[] = L"LumiSnap.Desktop.15A567";
@@ -87,6 +88,9 @@ struct App {
     std::shared_ptr<const Frame> source;
     Frame thumbnail;
     Ink ink;
+    ui::Pt holdPoint{};
+    ULONGLONG shapeDue=0;
+    void stopShapeTimer();
     TextInput textInput;
     void beginText(ui::Pt p);
     void endText(bool commit);

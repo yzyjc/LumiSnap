@@ -99,6 +99,7 @@ void App::key(UINT vk) {
     } else {
         switch(vk) {
         case 'B':invoke(ui::Pen);break;
+        case 'D':if(!modsNow())invoke(ui::Line);break;
         case 'R':invoke(ui::Rectangle);break;
         case 'O':invoke(ui::Ellipse);break;
         case 'E':invoke(Eraser);break;
@@ -272,6 +273,7 @@ void App::down(Pt p,float pressure,bool erase,bool hand) {
         } else {
             Tool brush=Tool::Pen;
             if(erase||tool==Eraser)brush=Tool::Eraser;
+            else if(tool==ui::Line)brush=Tool::Line;
             else if(tool==ui::Rectangle)brush=Tool::Rect;
             else if(tool==ui::Ellipse)brush=Tool::Ellipse;
             Pt at=world(p);
@@ -280,11 +282,16 @@ void App::down(Pt p,float pressure,bool erase,bool hand) {
             ink.begin(brush,inkColor(prefs.color,prefs.customColor),size,at.X,at.Y,pressure);
             if(!ink.active())return;
             drag=Drag::Ink;
+            holdPoint=p;
         }
     }
     note.clear();
     if(!pointer)SetCapture(hwnd);
     refresh();
+}
+void App::stopShapeTimer() {
+    if(shapeDue && hwnd)KillTimer(hwnd,TIMER_SHAPE);
+    shapeDue=0;
 }
 void App::move(Pt p,float pressure) {
     if(palette.active()){paletteMove(p);return;}
@@ -338,6 +345,11 @@ void App::move(Pt p,float pressure) {
         updateView();
     } else if(drag==Drag::Ink) {
         Pt at=world(p);
+        if(ink.freehand() && !ink.fitted() && std::hypot(p.X-holdPoint.X,p.Y-holdPoint.Y)>3.f) {
+            holdPoint=p;
+            shapeDue=GetTickCount64()+450;
+            if(hwnd)SetTimer(hwnd,TIMER_SHAPE,450,nullptr);
+        }
         ink.move(at.X,at.Y,pressure,held(VK_SHIFT));
     } else if(drag==Drag::Crop) {
         cursor={std::clamp(p.X,visible.X,visible.GetRight()),std::clamp(p.Y,visible.Y,visible.GetBottom())};
@@ -389,6 +401,7 @@ void App::up(Pt p,float pressure) {
         syncRegion();
         hits.clear();barBox={};
     } else if(drag==Drag::Ink) {
+        stopShapeTimer();
         ink.end();dirty=true;
     } else if(drag==Drag::Crop) {
         const auto box=cropPreview();
@@ -403,6 +416,7 @@ void App::up(Pt p,float pressure) {
     refresh();
 }
 void App::abortDrag() {
+    stopShapeTimer();
     if(drag==Drag::Region && overlay){picker.cancel();syncRegion();}
     if(drag==Drag::Ink)ink.cancel();
     drag=Drag::Idle;pressed=0;pointer=0;fingers={};
@@ -942,7 +956,7 @@ void App::invoke(int id) {
         }
         break;
     case Crop:if(overlay){restartSelection();break;}[[fallthrough]];
-    case ui::Pen:case ui::Rectangle:case ui::Ellipse:case Eraser:handMode=false;tool=id;break;
+    case ui::Pen:case ui::Line:case ui::Rectangle:case ui::Ellipse:case Eraser:handMode=false;tool=id;break;
     case Reset:clearCodes();crop=editBounds;fit();dirty=true;break;
     case Undo:if(ink.canUndo()){ink.undo();dirty=true;}break;
     case Redo:if(ink.canRedo()){ink.redo();dirty=true;}break;

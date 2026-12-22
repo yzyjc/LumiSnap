@@ -451,7 +451,7 @@ void App::editor(Canvas& c) {
     c.button(Minimize,{w-127,14,35,35},I::Minimize,L"最小化");
     c.button(Expand,{w-88,14,35,35},maximized?I::Restore:I::Expand,L"调整窗口");
     c.button(Close,{w-49,14,35,35},I::Close,L"结束编辑  Esc");
-    constexpr float stripWidth=921;
+    constexpr float stripWidth=964;
     const float s=std::min(1.f,(w-20)/stripWidth);
     const float left=(w-stripWidth*s)/2,top=h-38;
     const auto first=c.hits.size();
@@ -462,9 +462,9 @@ void App::editor(Canvas& c) {
     x=0;
     c.button(Hand,{x,y-20,40,40},I::Hand,handMode?L"返回上一个标注工具  H":L"拖动画布  H",handMode,zoomed);
     x+=43;
-    const I glyphs[]={I::Pen,I::Rectangle,I::Ellipse,I::Eraser,I::Crop};
-    const wchar_t* labels[]={L"画笔  B",L"矩形  R  ·  Shift 正方形",L"椭圆  O  ·  Shift 正圆",L"橡皮  E",L"拖动裁剪  X"};
-    for(int i=0;i<5;i++,x+=43)
+    const I glyphs[]={I::Pen,I::Line,I::Rectangle,I::Ellipse,I::Eraser,I::Crop};
+    const wchar_t* labels[]={L"画笔  B  ·  停笔识别图形",L"直线  D  ·  Shift 锁定角度",L"矩形  R  ·  Shift 正方形",L"椭圆  O  ·  Shift 正圆",L"橡皮  E",L"拖动裁剪  X"};
+    for(int i=0;i<6;i++,x+=43)
         c.button(ui::Pen+i,{x,y-20,40,40},glyphs[i],labels[i],!handMode && tool==ui::Pen+i);
     c.button(TextTool,{x,y-20,40,40},I::Text,L"插入文字   T",!handMode && tool==TextTool);
     x+=43;

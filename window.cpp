@@ -59,7 +59,7 @@ bool App::touch(UINT m,UINT id,Pt p,bool canceled) {
             return true;
         }
         if(palette.active() || textInput.active() || fingers.second || !fingers.onCanvas || !source || !area.Contains(p) || hit(p))return true;
-        if(drag==Drag::Ink)ink.cancel();
+        if(drag==Drag::Ink){stopShapeTimer();ink.cancel();}
         fingerDraw=false;
         drag=Drag::Pinch;
         fingers.second=id;
@@ -506,6 +506,12 @@ LRESULT App::handle(UINT m,WPARAM w,LPARAM l) {
     case 0x02CC: // WM_TABLET_QUERYSYSTEMGESTURESTATUS
         return 0x00000001 | 0x00010000; // Disable press-and-hold and flicks over the drawing surface.
     case WM_TIMER:
+        if(w==TIMER_SHAPE) {
+            if(!shapeDue || GetTickCount64()<shapeDue)return 0;
+            stopShapeTimer();
+            if(drag==Drag::Ink && ink.freehand() && ink.snapShape(3.f/ratio)!=Tool::Pen)refresh();
+            return 0;
+        }
         if(w==TIMER_PREVIEW){if(scrolling)showScrollPreview();return 0;}
         if(w==TIMER_CAMERAS) {
             KillTimer(hwnd,TIMER_CAMERAS);

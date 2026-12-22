@@ -34,13 +34,13 @@ inline constexpr Color inkColor(int index,Color custom) {
 constexpr float sizes[] = {2.f,5.f,10.f};
 enum class Glyph {
     Logo, Close, Screen, Camera, Arrow, Clock, Folder, Power, Keys, Check, Back, Next, Switch,
-    Pen, Rectangle, Ellipse, Eraser, Undo, Redo, Delete, Save, Copy, Crop, Reset, Plus, Minus,
+    Pen, Line, Rectangle, Ellipse, Eraser, Undo, Redo, Delete, Save, Copy, Crop, Reset, Plus, Minus,
     Expand, Restore, Refresh, Minimize, Fit, LongShot, Mirror, FloatingBar, Hand, Magnify, Text, Qr, WideShot
 };
 
 enum Id {
     None=0, Close, Screen, Camera, Hot0, Hot1, Start, Folder, Power, Shot, Switch, Retry, Retake,
-    Pen, Rectangle, Ellipse, Eraser, Crop, Reset, Undo, Redo, Clear, Save, Copy, Minus, Fit, Plus,
+    Pen, Line, Rectangle, Ellipse, Eraser, Crop, Reset, Undo, Redo, Clear, Save, Copy, Minus, Fit, Plus,
     Expand, Minimize, KeepEditing, Discard, Dismiss, BarHandle, LongShot, ScrollDone, ScrollCancel,
     Mirror, BarAlways, BarAuto, BarTablet, BarOff, Hand, Magnify, ColorMode, InfraredMode, Color0=50, Size0=60,
     Theme0=63, ThemePick=69,

@@ -207,6 +207,9 @@ void Canvas::icon(Glyph ico,float cx,float cy,float size,Color c) {
         }
         path({{14,14},{17,14},{17,18},{21,18},{21,21}},c,2);
         box({13,19,2.7f,2.7f},.3f,c);box({19,13,2.7f,2.7f},.3f,c);break;
+    case I::Line:
+        path({{4,20},{20,4}},c,1.9f);
+        dot(4,20,2.1f,c);dot(20,4,2.1f,c);break;
     case I::Rectangle:box({3,4,18,16},2,0,c,1.9f);break;
     case I::Ellipse:dot(12,12,9,0,c,1.9f);break;
     case I::Eraser:

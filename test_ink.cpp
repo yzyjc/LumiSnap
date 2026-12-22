@@ -37,6 +37,23 @@ void tests() {
         ink.move(xx,yy);
         ink.end();
     };
+    line(Tool::Line,red,5,10,20,10,20);
+    assert(!ink.canUndo());
+    ink.begin(Tool::Line,red,5,200,20);
+    ink.move(20,23,1,true);
+    auto horizontal=draw();
+    ink.end();assert(draw()==horizontal && at(horizontal,30,20)==red);
+    line(Tool::Line,white,4,110,100,110,4);
+    assert(at(draw(),110,65)==white);
+    ink.undo();assert(draw()==horizontal);
+    ink.redo();assert(at(draw(),110,65)==white);
+    line(Tool::Eraser,0,12,110,65,110,65);
+    assert(at(draw(),110,65)==bg);
+    ink.begin(Tool::Line,white,4,20,20);
+    ink.move(80,64,1,true);ink.end();
+    assert(at(draw(),65,65)==white);
+    ink.reset(256,128);
+    puts("PASS line preview, axes, 45 degrees, erase and history");
     ink.begin(Tool::Pen,red,5,24,18);
     assert(ink.active());
     assert(at(draw(),24,18)==red);
@@ -170,6 +187,69 @@ void tests() {
     puts("Label / Chinese, multiline, edge fit, undo, redo, eraser and reflection: PASS");
     puts("All Ink functional tests passed.");
 }
+void shapeTests() {
+    Ink ink;
+    auto draw=[&]{return render(ink,256,256);};
+    auto start=[&](float x,float y){
+        ink.reset(256,256);
+        ink.begin(Tool::Pen,red,5,x,y,.4f);
+    };
+    auto verify=[&](Tool kind,float endX,float endY) {
+        auto raw=draw();
+        assert(ink.snapShape(3)==kind);
+        auto initial=draw();
+        ink.move(endX+1,endY+1);
+        assert(draw()==initial);
+        ink.move(128,180);
+        assert(ink.fitted() && draw()!=initial);
+        ink.move(176,162);
+        auto adjusted=draw();
+        ink.move(endX,endY);
+        assert(draw()==initial);
+        ink.move(176,162);
+        assert(draw()==adjusted);
+        auto preview=draw();
+        ink.end();
+        assert(preview==draw() && preview!=raw);
+        ink.undo();assert(draw()==raw);
+        ink.undo();assert(!ink.canUndo());
+        ink.redo();assert(draw()==raw);
+        ink.redo();assert(draw()==preview);
+        ink.clear();ink.undo();assert(draw()==preview);
+    };
+    start(15,35);ink.move(55,39);ink.move(180,35);verify(Tool::Line,180,35);
+    for(float angle:{0.f,.625f,1.57f})for(float ry:{79.f,40.f}) {
+        float endX=0,endY=0;
+        for(int i=0;i<=120;++i) {
+            float t=i*6.22f/120;
+            float x=(80+2*std::sin(3*t))*std::cos(t),y=ry*std::sin(t);
+            float u=128+x*std::cos(angle)-y*std::sin(angle);
+            float v=128+y*std::cos(angle)+x*std::sin(angle);
+            endX=u;endY=v;
+            if(i==0)start(u,v);
+            else ink.move(u,v);
+            if(i==72)assert(ink.snapShape()==Tool::Pen);
+        }
+        verify(ry>60?Tool::Circle:Tool::Ellipse,endX,endY);
+    }
+    start(80,32);ink.move(198,35);ink.move(200,171);ink.move(29,169);
+    ink.move(31,32);ink.move(79,34);verify(Tool::Rect,79,34);
+    start(30,70);ink.move(155,23);ink.move(195,126);ink.move(67,172);
+    ink.move(31,69);verify(Tool::Rect,31,69);
+    start(28,181);ink.move(220,184);ink.move(147,38);ink.move(30,178);
+    verify(Tool::Triangle,30,178);
+    start(30,30);ink.move(220,220);ink.move(30,220);ink.move(220,30);ink.move(30,30);
+    assert(ink.snapShape()==Tool::Pen);
+    start(30,30);ink.move(41,30);assert(ink.snapShape()==Tool::Pen);
+    ink.move(150,29);auto original=draw();assert(ink.snapShape()==Tool::Line);
+    ink.move(30,150);ink.end();
+    assert(draw()[100*256+30]==red && draw()[30*256+120]==bg);
+    ink.undo();assert(draw()==original);
+    ink.undo();assert(!ink.canUndo());
+    start(22,22);ink.move(165,24);assert(ink.snapShape()==Tool::Line);
+    ink.cancel();assert(!ink.active() && !ink.canUndo());
+    puts("PASS held shapes: scale, rotate, fixed endpoint, jitter, cancel and undo/redo");
+}
 void bench() {
     Ink ink;
     ink.reset(3840,2160);
@@ -209,6 +289,7 @@ int main() { _set_error_mode(_OUT_TO_STDERR); _set_abort_behavior(0, _WRITE_ABOR
     GdiplusStartupInput options;
     GdiplusStartup(&token,&options,nullptr);
     tests();
+    shapeTests();
     bench();
     GdiplusShutdown(token);
 }
