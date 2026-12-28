@@ -128,6 +128,7 @@ void App::magnifySelection() {
 void App::restartSelection() {
     if(!overlay || drag!=Drag::Idle)return;
     clearCodes();
+    ink.deselect();
     picker.reset();
     auto at=physical(cursor);
     picker.hover(at);setMonitor(at);
@@ -145,7 +146,7 @@ LPCWSTR App::overlayCursor(Pt p) {
         case HTTOP:case HTBOTTOM:return IDC_SIZENS;
         case HTLEFT:case HTRIGHT:return IDC_SIZEWE;
         case HTCAPTION:return IDC_SIZEALL;
-        default:return tool==TextTool && picker.locked() && visible.Contains(p)?IDC_IBEAM:IDC_CROSS;
+        default:return tool==SelectTool && picker.locked()?IDC_ARROW:tool==TextTool && picker.locked() && visible.Contains(p)?IDC_IBEAM:IDC_CROSS;
     }
 }
 void App::overlayPixels(uint32_t* dest,int w,int h,const RECT* damage) {
@@ -181,6 +182,7 @@ void App::drawOverlay(Canvas& c) {
             auto saved=c.g.Save();
             c.g.SetClip(v);
             ink.paint(c.g,whole);
+            if(editing && tool==SelectTool)ink.paintSelection(c.g,whole,c.theme.ink);
             c.g.Restore(saved);
         }
         if(drag!=Drag::Ink) {
@@ -218,7 +220,7 @@ void App::drawOverlay(Canvas& c) {
 void App::overlayToolbar(Canvas& c) {
     // Arrange controls in logical units, then scale the entire strip for narrow displays.
     const Box m=monitorBox,v=visible;
-    constexpr float width=1117, height=54;
+    constexpr float width=1154, height=54;
     const float s=std::min(1.f,(m.Width-16)/width);
     const float bw=s*width,bh=s*height;
     float bx=v.GetRight()-bw,by=v.GetBottom()+12;
@@ -235,11 +237,12 @@ void App::overlayToolbar(Canvas& c) {
     c.link(BarHandle,{2,3,24,48},L"拖动工具栏    Tab 隐藏或显示");
     for(int j=0;j<3;j++)for(int i=0;i<2;i++)c.dot(11.f+i*5,21.f+j*6,1.3f,hover==BarHandle?c.theme.ink:c.theme.muted);
     auto rule=[&](float x){c.path({{x,15},{x,39}},c.theme.line,1);};
+    c.button(SelectTool,{26,9,35,36},I::SelectTool,L"选择标注  V  ·  拖动移动，拖角缩放",tool==SelectTool);
     const I glyphs[]={I::Pen,I::Line,I::Rectangle,I::Ellipse,I::Eraser};
     const wchar_t* labels[]={L"画笔  B  ·  停笔识别图形",L"直线  D   Shift 锁定角度",L"矩形  R   Shift 正方形",L"椭圆  O   Shift 正圆",L"橡皮  E"};
-    for(int i=0;i<5;++i)c.button(ui::Pen+i,{26.f+i*37,9,35,36},glyphs[i],labels[i],tool==ui::Pen+i);
+    for(int i=0;i<5;++i)c.button(ui::Pen+i,{63.f+i*37,9,35,36},glyphs[i],labels[i],tool==ui::Pen+i);
     const auto afterTools=c.hits.size();
-    c.g.TranslateTransform(37,0);
+    c.g.TranslateTransform(74,0);
     c.button(TextTool,{174,9,35,36},I::Text,L"插入文字   T",tool==TextTool);
     rule(215);
     for(int i=0;i<7;++i)c.swatch(i,229.5f+i*24,27,8.5f,prefs.customColor,i==prefs.color);
@@ -283,7 +286,7 @@ void App::overlayToolbar(Canvas& c) {
     c.text(L"复制",{950,9,40,36},14,c.theme.onAccent,true);
     c.g.Restore(state);
     for(size_t i=tail;i<c.hits.size();++i)c.hits[i].box.X+=72;
-    for(size_t i=afterTools;i<c.hits.size();++i)c.hits[i].box.X+=37;
+    for(size_t i=afterTools;i<c.hits.size();++i)c.hits[i].box.X+=74;
     for(auto& h:hits) {
         auto& b=h.box;
         b={bx+b.X*s,by+b.Y*s,b.Width*s,b.Height*s};

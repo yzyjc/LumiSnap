@@ -14,7 +14,7 @@
 #include <shellapi.h>
 
 enum class Mode { Home, Preview, Editor };
-enum class Drag { Idle, Ink, Crop, Pan, Region, Toolbar, Scrollbar, Lens, Pinch, Shutter };
+enum class Drag { Idle, Ink, Edit, Crop, Pan, Region, Toolbar, Scrollbar, Lens, Pinch, Shutter };
 constexpr int firstKeyId=0x362;
 constexpr UINT TRAY_EVENT = WM_APP+10, CAMERA_FRAME = WM_APP+11, SHOW_APP = WM_APP+12, EXIT_APP=WM_APP+13;
 constexpr UINT SCROLL_PROGRESS=WM_APP+14, QR_READY=WM_APP+17;
@@ -50,6 +50,8 @@ struct App {
     void updateBar(bool force=true);
     Autostart startup{};
     bool bound[2]{};
+    bool mobileEditor=false;
+    HANDLE mobileReady=nullptr;
     bool cameraPresent=true;
     WPARAM cameraQuery=0;
     void registerKey(int i);
@@ -211,6 +213,7 @@ struct App {
     void bind(UINT vk);
     bool addTray();
     void menu();
+    void discovery(bool background);
     void invoke(int id);
     void launch(bool webcam);
     void live();

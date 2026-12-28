@@ -193,6 +193,8 @@ void Canvas::icon(Glyph ico,float cx,float cy,float size,Color c) {
     case I::Next:path({{9,6},{15,12},{9,18}},c);break;
     case I::Switch:
         path({{3,8},{20,8},{16,4}},c);path({{21,16},{4,16},{8,20}},c);break;
+    case I::SelectTool:
+        path({{4,3},{20,12},{13,13},{17,20},{14,22},{10,15},{5,20},{4,3}},c,1.8f);break;
     case I::Pen:
         path({{3,21},{4,16},{17,3},{21,7},{8,20},{3,21}},c,1.8f);
         path({{14,6},{18,10}},c);break;

@@ -16,7 +16,12 @@ using ui::Box;
 using ui::Pt;
 using namespace ui;
 namespace {
+#ifdef LUMI_TEST
+// Do not let physical modifier keys change simulated editor shortcuts.
+bool held(int) { return false; }
+#else
 bool held(int vk) { return (GetKeyState(vk)&0x8000)!=0; }
+#endif
 bool modifier(UINT vk) {
     return vk==VK_SHIFT||vk==VK_CONTROL||vk==VK_MENU||vk==VK_LWIN||vk==VK_RWIN||
         (vk>=VK_LSHIFT&&vk<=VK_RMENU);
@@ -69,6 +74,7 @@ void App::key(UINT vk) {
     }
     if(vk==VK_ESCAPE) {
         if(drag!=Drag::Idle)abortDrag();
+        else if(mode==Mode::Editor && ink.selected()){ink.deselect();refresh();}
         else invoke(Close);
         return;
     }
@@ -98,6 +104,8 @@ void App::key(UINT vk) {
         }
     } else {
         switch(vk) {
+        case 'V':if(!modsNow())invoke(SelectTool);break;
+        case VK_DELETE:if(tool==SelectTool && ink.deleteSelected()){dirty=true;refresh();}break;
         case 'B':invoke(ui::Pen);break;
         case 'D':if(!modsNow())invoke(ui::Line);break;
         case 'R':invoke(ui::Rectangle);break;
@@ -229,6 +237,7 @@ void App::down(Pt p,float pressure,bool erase,bool hand) {
             const POINT at=physical(p);
             if(!picker.locked() || picker.grip(at,scale)!=HTNOWHERE || !visible.Contains(p)) {
                 if(!monitorBox.Contains(p))setMonitor(at);
+                ink.deselect();
                 picker.begin(at,scale);
                 drag=Drag::Region;
                 hits.clear();hover=0;showTip=false;
@@ -265,7 +274,10 @@ void App::down(Pt p,float pressure,bool erase,bool hand) {
         drag=Drag::Pan;anchor=p;panStart=pan;
     } else {
         if(!visible.Contains(p))return;
-        if(tool==Crop && !erase) {
+        if(tool==SelectTool && !erase) {
+            if(!ink.pick(world(p),ratio)){refresh();return;}
+            drag=Drag::Edit;
+        } else if(tool==Crop && !erase) {
             drag=Drag::Crop;anchor=cursor=p;
         } else if(tool==TextTool && !erase) {
             beginText(p);
@@ -343,6 +355,8 @@ void App::move(Pt p,float pressure) {
     } else if(drag==Drag::Pan) {
         pan={panStart.X+p.X-anchor.X,panStart.Y+p.Y-anchor.Y};
         updateView();
+    } else if(drag==Drag::Edit) {
+        ink.transform(world(p),crop);
     } else if(drag==Drag::Ink) {
         Pt at=world(p);
         if(ink.freehand() && !ink.fitted() && std::hypot(p.X-holdPoint.X,p.Y-holdPoint.Y)>3.f) {
@@ -403,6 +417,8 @@ void App::up(Pt p,float pressure) {
     } else if(drag==Drag::Ink) {
         stopShapeTimer();
         ink.end();dirty=true;
+    } else if(drag==Drag::Edit) {
+        if(ink.finishEdit(true))dirty=true;
     } else if(drag==Drag::Crop) {
         const auto box=cropPreview();
         if(box.right-box.left>=2 && box.bottom-box.top>=2) {
@@ -419,6 +435,7 @@ void App::abortDrag() {
     stopShapeTimer();
     if(drag==Drag::Region && overlay){picker.cancel();syncRegion();}
     if(drag==Drag::Ink)ink.cancel();
+    if(drag==Drag::Edit)ink.finishEdit(false);
     drag=Drag::Idle;pressed=0;pointer=0;fingers={};
     if(hwnd && GetCapture()==hwnd)ReleaseCapture();
     refresh();
@@ -500,6 +517,7 @@ void App::bind(UINT vk) {
 }
 
 void App::updateBar(bool force) {
+    if(mobileEditor)return;
     if(!bar.window())return;
     if(mode!=Mode::Home || prefs.edgeMode==EdgeMode::Off) {
         KillTimer(hwnd,TIMER_KEYS);
@@ -554,6 +572,18 @@ bool App::addTray() {
     refresh();
     return tray;
 }
+void App::discovery(bool background) {
+    // Only paired installations opt into the companion process. No BLE DLLs here.
+    if(background && GetFileAttributesW((files.directory+L"\\Data\\Discovery.bin").c_str())==INVALID_FILE_ATTRIBUTES)return;
+    auto path=files.directory+L"\\LumiDiscovery.exe";
+    if(GetFileAttributesW(path.c_str())==INVALID_FILE_ATTRIBUTES)return;
+    auto cmd=L"\""+path+L"\" "+(background?L"--auto ":L"--open ")+std::to_wstring(GetCurrentProcessId());
+    STARTUPINFOW si{sizeof(si)};
+    PROCESS_INFORMATION pi{};
+    if(CreateProcessW(path.c_str(),cmd.data(),nullptr,nullptr,FALSE,0,nullptr,files.directory.c_str(),&si,&pi)){
+        CloseHandle(pi.hThread);CloseHandle(pi.hProcess);
+    } else if(!background)notify(L"无法启动无线设备发现",true);
+}
 void App::menu() {
     auto m=CreatePopupMenu();
     if(!m)return;
@@ -564,6 +594,8 @@ void App::menu() {
         AppendMenuW(m,MF_SEPARATOR,0,nullptr);
     }
     add(101,mode==Mode::Home?L"设置":L"回到当前窗口");
+    if(GetFileAttributesW((files.directory+L"\\LumiDiscovery.exe").c_str())!=INVALID_FILE_ATTRIBUTES)
+        add(102,L"无线摄像头 · 设备发现");
     add(Folder,L"打开图片文件夹");
     AppendMenuW(m,MF_SEPARATOR,0,nullptr);
     add(Power,L"退出拾光");
@@ -573,6 +605,7 @@ void App::menu() {
     DestroyMenu(m);
     PostMessageW(hwnd,WM_NULL,0,0);
     if(id==101)activate();
+    else if(id==102)discovery(false);
     else if(id)invoke(id);
 }
 void App::activate() {
@@ -686,6 +719,7 @@ void App::setPrompt(int action) {
     refresh();
 }
 void App::hide() {
+    if(mobileEditor){DestroyWindow(hwnd);return;}
     if(recording>=0)listen(-1);
     release();
     mode=Mode::Home;
@@ -945,18 +979,19 @@ void App::invoke(int id) {
     case Copy:case Save:output(id==Copy);break;
     case Hand:
         if(mode==Mode::Editor && !overlay && zoomed && drag==Drag::Idle) {
-            handMode=!handMode;
+            ink.deselect();handMode=!handMode;
             fingerDraw=false;
         }
         break;
-    case TextTool:
+    case SelectTool:case TextTool:
         if(mode==Mode::Editor) {
             clearCodes();
+            if(id!=SelectTool)ink.deselect();
             handMode=false;tool=id;
         }
         break;
     case Crop:if(overlay){restartSelection();break;}[[fallthrough]];
-    case ui::Pen:case ui::Line:case ui::Rectangle:case ui::Ellipse:case Eraser:handMode=false;tool=id;break;
+    case ui::Pen:case ui::Line:case ui::Rectangle:case ui::Ellipse:case Eraser:ink.deselect();handMode=false;tool=id;break;
     case Reset:clearCodes();crop=editBounds;fit();dirty=true;break;
     case Undo:if(ink.canUndo()){ink.undo();dirty=true;}break;
     case Redo:if(ink.canRedo()){ink.redo();dirty=true;}break;

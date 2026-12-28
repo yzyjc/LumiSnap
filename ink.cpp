@@ -374,6 +374,7 @@ void Ink::end() {
 }
 
 void Ink::cancel() {
+    deselect();
     if (!active()) return;
     if (!pending.shape() && !snapped.replaces) rebuild();
     pending = {};snapped={};
@@ -413,7 +414,199 @@ void Ink::adjustShape(float x,float y) {
     }
 }
 
+Gdiplus::RectF Ink::extent(const Stroke& s) {
+    if(s.label)return s.label->rect;
+    const auto a=s.points.front(),b=s.points.back();
+    if(s.rotation!=0) {
+        const float angle=s.rotation*.017453293f,c=std::cos(angle),d=std::sin(angle);
+        const float w=std::hypot((b.x-a.x)*c,(b.y-a.y)*d)+2*a.radius;
+        const float h=std::hypot((b.x-a.x)*d,(b.y-a.y)*c)+2*a.radius;
+        return {(a.x+b.x-w)/2,(a.y+b.y-h)/2,w,h};
+    }
+    float l=a.x,r=l,t=a.y,bottom=t;
+    for(auto p:s.points) {
+        l=std::min(l,p.x-p.radius);r=std::max(r,p.x+p.radius);
+        t=std::min(t,p.y-p.radius);bottom=std::max(bottom,p.y+p.radius);
+    }
+    return {l,t,r-l,bottom-t};
+}
+
+// Prefer actual ink over the empty interior of enclosing shapes.
+int Ink::hitStroke(const Stroke& s,Gdiplus::PointF p,float tolerance) {
+    using namespace Gdiplus;
+    auto box=extent(s);
+    box.Inflate(tolerance,tolerance);
+    if(!box.Contains(p))return 0;
+    if(s.label)return 2;
+    const auto a=s.points.front(),b=s.points.back();
+    if(!s.shape() || s.tool==Tool::Line) {
+        auto prev=a;
+        for(auto q:s.points) {
+            float dx=q.x-prev.x,dy=q.y-prev.y,x=p.X-prev.x,y=p.Y-prev.y;
+            float t=std::clamp((x*dx+y*dy)/std::max(.000001f,dx*dx+dy*dy),0.f,1.f);
+            if(std::hypot(x-t*dx,y-t*dy)<=tolerance+prev.radius+t*(q.radius-prev.radius))return 2;
+            prev=q;
+        }
+        return 0;
+    }
+    GraphicsPath path;
+    RectF rect(std::min(a.x,b.x),std::min(a.y,b.y),std::abs(a.x-b.x),std::abs(a.y-b.y));
+    if(s.points.size()>2) {
+        PointF corners[4];
+        for(size_t i=0;i<s.points.size();++i)corners[i]={s.points[i].x,s.points[i].y};
+        path.AddPolygon(corners,int(s.points.size()));
+    } else if(s.tool==Tool::Rect)path.AddRectangle(rect);
+    else {
+        path.AddEllipse(rect);
+        Matrix m;
+        m.RotateAt(s.rotation,{(a.x+b.x)/2,(a.y+b.y)/2});
+        path.Transform(&m);
+    }
+    Pen pen(Color(0xff000000),2*(a.radius+tolerance));
+    return path.IsOutlineVisible(p,&pen)?2:path.IsVisible(p)?1:0;
+}
+
+void Ink::paintSelection(Gdiplus::Graphics& g,Gdiplus::RectF dest,uint32_t color) const {
+    using namespace Gdiplus;
+    if(!selected() || dest.IsEmptyArea())return;
+    const auto box=extent(history[selection]);
+    float z=dest.Width/width;
+    RectF frame(dest.X+box.X*z,dest.Y+box.Y*z,box.Width*z,box.Height*z);
+    frame.Inflate(5,5);
+    const auto state=g.Save();
+    g.SetSmoothingMode(SmoothingModeAntiAlias);
+    Pen halo(Color(0xe6ffffff),3.f),edge(Color(color),1.5f);
+    SolidBrush white(Color(0xffffffff));
+    g.DrawRectangle(&halo,frame);
+    g.DrawRectangle(&edge,frame);
+    for(float x:{frame.X,frame.GetRight()})for(float y:{frame.Y,frame.GetBottom()}) {
+        g.FillEllipse(&white,x-4,y-4,8.f,8.f);
+        g.DrawEllipse(&edge,x-4,y-4,8.f,8.f);
+    }
+    g.Restore(state);
+}
+
+bool Ink::pick(Gdiplus::PointF p,float ratio) {
+    if(active() || ratio<=0)return false;
+    finishEdit(false);
+    press=p;editRatio=ratio;resizingObject=false;
+    if(selected()) {
+        auto box=extent(history[selection]);
+        const float pad=5/ratio;
+        const float touch=std::min(8.f,std::min(box.Width,box.Height)*ratio*.5f+4.f);
+        for(float x:{box.X,box.GetRight()})for(float y:{box.Y,box.GetBottom()}) {
+            const float hx=x+(x==box.X?-pad:pad),hy=y+(y==box.Y?-pad:pad);
+            if(std::hypot(hx-p.X,hy-p.Y)*ratio<=touch) {
+                fixed={x==box.X?box.GetRight():box.X,y==box.Y?box.GetBottom():box.Y};
+                resizingObject=true;
+                return true;
+            }
+        }
+    }
+    const size_t previous=selection;
+    selection=none;
+    for(size_t i=cursor;i>0;) {
+        const auto& s=history[--i];
+        if(s.clears())break;
+        if(s.alternate || s.removed || (i+1<cursor && history[i+1].replaces))continue;
+        if(s.tool==Tool::Eraser) {
+            if(hitStroke(s,p,0))break;
+            continue;
+        }
+        int hit=hitStroke(s,p,5/ratio);
+        if(hit==2){selection=i;break;}
+        if(hit && !selected())selection=i;
+    }
+    if(!selected() && previous<cursor && extent(history[previous]).Contains(p))selection=previous;
+    return selected();
+}
+
+void Ink::startEdit() {
+    auto& s=history[selection];
+    original=std::make_unique<Stroke>();
+    original->points=s.points;
+    original->tool=s.tool;original->color=s.color;
+    original->rotation=s.rotation;original->replaces=s.replaces;
+    if(s.label)original->label=std::make_unique<Label>(*s.label);
+}
+
+void Ink::transform(Gdiplus::PointF p,RECT crop) {
+    if(!selected())return;
+    float dx=p.X-press.X,dy=p.Y-press.Y;
+    if(std::hypot(dx,dy)*editRatio<2) {
+        if(original)finishEdit(false);
+        return;
+    }
+    if(!original)startEdit();
+    auto& s=history[selection];
+    auto r=extent(*original);
+    float k=1;
+    if(resizingObject) {
+        // Project the drag onto the diagonal, excluding the visual handle padding.
+        const float x=fixed.X==r.X?r.Width:-r.Width,y=fixed.Y==r.Y?r.Height:-r.Height;
+        const float len=std::max(.001f,x*x+y*y);
+        float maxX=((x>0?crop.right:crop.left)-fixed.X)/x;
+        float maxY=((y>0?crop.bottom:crop.top)-fixed.Y)/y;
+        float minK=std::min(1.f,2.f/std::max(r.Width,r.Height));
+        if(s.label)minK=std::min(1.f,std::max(minK,4.f/original->label->size));
+        k=std::clamp(1+(x*dx+y*dy)/len,minK,std::max(1.f,std::min(maxX,maxY)));
+        dx=fixed.X*(1-k);dy=fixed.Y*(1-k);
+    } else {
+        auto limit=[](float delta,float lo,float hi) {
+            return std::clamp(delta,std::min(0.f,lo),std::max(0.f,hi));
+        };
+        dx=limit(dx,crop.left-r.X,crop.right-r.GetRight());
+        dy=limit(dy,crop.top-r.Y,crop.bottom-r.GetBottom());
+    }
+    changed=dx!=0 || dy!=0 || k!=1;
+    if(s.label) {
+        s.label->rect={r.X*k+dx,r.Y*k+dy,r.Width*k,r.Height*k};
+        s.label->size=original->label->size*k;
+    } else for(size_t i=0;i<s.points.size();++i) {
+        auto q=original->points[i];
+        s.points[i]={q.x*k+dx,q.y*k+dy,q.radius*k};
+    }
+    rebuild();
+}
+
+bool Ink::finishEdit(bool accept) {
+    if(!original)return false;
+    if(!accept || !changed) {
+        history[selection]=std::move(*original);
+        original.reset();
+        if(changed)rebuild();
+        changed=false;
+        return false;
+    }
+    Stroke edit;
+    edit.target=selection;
+    edit.alternate=std::move(original);
+    commit(std::move(edit));
+    changed=false;
+    return true;
+}
+
+void Ink::swapEdit(Stroke& edit) {
+    if(edit.alternate)std::swap(history[edit.target],*edit.alternate);
+}
+
+void Ink::deselect() {
+    finishEdit(false);
+    selection=none;
+}
+
+bool Ink::deleteSelected() {
+    if(!selected() || original)return false;
+    startEdit();
+    history[selection].removed=changed=true;
+    finishEdit(true);
+    selection=none;
+    rebuild();
+    return true;
+}
+
 void Ink::replay(const Stroke& s) {
+    if(s.alternate || s.removed)return;
     if (s.clears()) {
         pixels.clear();
         scaled.clear();
@@ -456,13 +649,17 @@ void Ink::rebuild() {
 }
 
 void Ink::undo() {
+    deselect();
     if (active()) { cancel(); return; }
-    if (canUndo()) { --cursor; rebuild(); }
+    if (canUndo()) { swapEdit(history[--cursor]); rebuild(); }
 }
 
 void Ink::redo() {
     if (!active() && canRedo()) {
-        if(history[cursor++].replaces)rebuild();
+        deselect();
+        auto& entry=history[cursor++];
+        swapEdit(entry);
+        if(entry.alternate || entry.replaces)rebuild();
         else replay(history[cursor-1]);
     }
 }

@@ -187,6 +187,33 @@ void tests() {
     puts("Label / Chinese, multiline, edge fit, undo, redo, eraser and reflection: PASS");
     puts("All Ink functional tests passed.");
 }
+void selectionTests() {
+    Ink ink;
+    ink.reset(256,256);
+    RECT crop{0,0,256,256};
+    auto draw=[&]{return render(ink,256,256);};
+    ink.begin(Tool::Pen,white,4,40,50);ink.move(80,50);ink.end();
+    ink.begin(Tool::Rect,red,4,20,20);ink.move(120,120);ink.end();
+    auto before=draw();
+    assert(ink.pick({55,50},2));
+    ink.transform({55,70},crop);assert(ink.finishEdit(true));
+    auto moved=draw();
+    assert(moved[70*256+55]==white && moved[50*256+55]==bg);
+    assert(ink.pick({60,90},1));
+    assert(ink.pick({127,127},1));
+    ink.transform({180,180},crop);assert(ink.finishEdit(true));
+    auto big=draw();assert(big!=moved && big[70*256+55]==white);
+    assert(ink.deleteSelected());assert(draw()[70*256+55]==white);
+    ink.undo();assert(draw()==big);ink.undo();assert(draw()==moved);
+    ink.undo();assert(draw()==before);
+    ink.redo();ink.redo();assert(draw()==big);
+    ink.clear();assert(!ink.pick({55,70},1));ink.undo();assert(draw()==big);
+    assert(ink.addLabel(Ink::layoutLabel(L"Test",red,20,{50,150},crop,false)));
+    auto label=draw();assert(ink.pick({55,156},1));
+    ink.transform({75,176},crop);assert(ink.finishEdit(true) && draw()!=label);
+    ink.undo();assert(draw()==label);
+    puts("PASS selection: overlap, pen, resize, delete, text and history");
+}
 void shapeTests() {
     Ink ink;
     auto draw=[&]{return render(ink,256,256);};
@@ -290,6 +317,7 @@ int main() { _set_error_mode(_OUT_TO_STDERR); _set_abort_behavior(0, _WRITE_ABOR
     GdiplusStartup(&token,&options,nullptr);
     tests();
     shapeTests();
+    selectionTests();
     bench();
     GdiplusShutdown(token);
 }

@@ -1,4 +1,5 @@
 #include "app.h"
+#include "mobile.h"
 #include "surface.h"
 #include <shellscalingapi.h>
 #include <windowsx.h>
@@ -60,6 +61,7 @@ bool App::touch(UINT m,UINT id,Pt p,bool canceled) {
         }
         if(palette.active() || textInput.active() || fingers.second || !fingers.onCanvas || !source || !area.Contains(p) || hit(p))return true;
         if(drag==Drag::Ink){stopShapeTimer();ink.cancel();}
+        if(drag==Drag::Edit)ink.finishEdit(false);
         fingerDraw=false;
         drag=Drag::Pinch;
         fingers.second=id;
@@ -93,7 +95,7 @@ bool App::touch(UINT m,UINT id,Pt p,bool canceled) {
             anchor=fingers.a;panStart=pan;
         }
     } else if(m==WM_POINTERUP) {
-        const bool choseTool=((pressed>=ui::Pen && pressed<=ui::Crop) || pressed==ui::TextTool) && pressed==hit(p);
+        const bool choseTool=((pressed>=ui::Pen && pressed<=ui::Crop) || pressed==ui::SelectTool || pressed==ui::TextTool) && pressed==hit(p);
         fingers={};pointer=0;
         up(p);
         // Explicit tool selection also makes the zoomed canvas usable without a pen.
@@ -479,7 +481,7 @@ LRESULT App::handle(UINT m,WPARAM w,LPARAM l) {
             else if(!pendingExit && mode==Mode::Editor && area.Contains(at)) {
                 if(longImage && (drag==Drag::Scrollbar || scrollTrack.Contains(at)))id=IDC_HAND;
                 else if(drag==Drag::Pan || space || handMode)id=IDC_SIZEALL;
-                else if(visible.Contains(at))id=tool==ui::TextTool?IDC_IBEAM:IDC_CROSS;
+                else if(visible.Contains(at))id=tool==ui::SelectTool?IDC_ARROW:tool==ui::TextTool?IDC_IBEAM:IDC_CROSS;
             }
             SetCursor(LoadCursorW(nullptr,id));return TRUE;
         }
@@ -562,23 +564,30 @@ int App::run(HINSTANCE h,bool background) {
     files.init();prefs=files.read();
     icon=static_cast<HICON>(LoadImageW(h,MAKEINTRESOURCEW(101),IMAGE_ICON,0,0,LR_DEFAULTSIZE|LR_SHARED));
     WNDCLASSEXW cls{sizeof(cls)};
-    cls.lpfnWndProc=proc;cls.lpszClassName=windowClass;cls.hInstance=h;
+    cls.lpfnWndProc=proc;cls.lpszClassName=mobileEditor?L"LumiSnap.MobilePhoto":windowClass;cls.hInstance=h;
     cls.hIcon=icon;cls.hCursor=LoadCursorW(nullptr,IDC_ARROW);
     cls.style=CS_DBLCLKS|CS_DROPSHADOW;
     if(!RegisterClassExW(&cls))return 1;
-    taskbarCreated=RegisterWindowMessageW(L"TaskbarCreated");
-    if(!CreateWindowExW(WS_EX_APPWINDOW,windowClass,title,WS_POPUP|WS_SYSMENU|WS_MINIMIZEBOX,
+    if(!mobileEditor)taskbarCreated=RegisterWindowMessageW(L"TaskbarCreated");
+    if(!CreateWindowExW(WS_EX_APPWINDOW,cls.lpszClassName,title,WS_POPUP|WS_SYSMENU|WS_MINIMIZEBOX,
         0,0,homeW,homeH,nullptr,nullptr,h,this))return 2;
     DWORD corners=2;
     DwmSetWindowAttribute(hwnd,static_cast<DWMWINDOWATTRIBUTE>(33),&corners,sizeof(corners));
+    if(mobileEditor){
+        cameraPresent=false;
+        edit(source,true);
+        SetEvent(mobileReady);
+    }else{
     bar.init(module,hwnd);
     if(prefs.themeColor!=ui::pine)updateThemeIcon();
     cameraPresent=false;
     Camera::detectDevices(hwnd,CAMERA_DEVICES,++cameraQuery);
     addTray();registerKeys();
+    if(tray)discovery(true);
     SetTimer(hwnd,TIMER_MEMORY,5000,nullptr);
     if(!background||!tray||!bound[0])place(Mode::Home);
     else updateBar();
+    }
     MSG message{};
     while(GetMessageW(&message,nullptr,0,0)>0) {
         TranslateMessage(&message);DispatchMessageW(&message);
@@ -591,7 +600,9 @@ int App::run(HINSTANCE h,bool background) {
 int WINAPI wWinMain(HINSTANCE module,HINSTANCE,LPWSTR cmd,int) {
     bool background=_wcsicmp(cmd,L"--tray")==0;
     bool quit=_wcsicmp(cmd,L"--quit")==0;
-    HANDLE mutex=CreateMutexW(nullptr,FALSE,L"Local\\LumiSnap.Desktop.CAF313");
+    unsigned long long mapping=0,ready=0;unsigned length=0;
+    bool mobile=swscanf_s(cmd,L"--mobile %llu %u %llu",&mapping,&length,&ready)==3;
+    HANDLE mutex=mobile?nullptr:CreateMutexW(nullptr,FALSE,L"Local\\LumiSnap.Desktop.CAF313");
     if(mutex && GetLastError()==ERROR_ALREADY_EXISTS) {
         if(!background) {
             HWND first=FindWindowW(windowClass,nullptr);
@@ -607,12 +618,19 @@ int WINAPI wWinMain(HINSTANCE module,HINSTANCE,LPWSTR cmd,int) {
     Gdiplus::GdiplusStartupInput opt;ULONG_PTR cookie=0;
     int rc=1;
     if(SUCCEEDED(com) && Gdiplus::GdiplusStartup(&cookie,&opt,nullptr)==Gdiplus::Ok) {
-        {App app;rc=app.run(module,background);}
+        {App app;
+            if(mobile){
+                try{app.source=readMobilePhoto((HANDLE)mapping,length);}catch(...){}
+                CloseHandle((HANDLE)mapping);
+                app.mobileEditor=true;app.mobileReady=(HANDLE)ready;
+            }
+            if(!mobile || app.source)rc=app.run(module,background);
+        }
         Gdiplus::GdiplusShutdown(cookie);
     }
     if(SUCCEEDED(com))CoUninitialize();
     if(mutex)CloseHandle(mutex);
-    if(rc)MessageBoxW(nullptr,L"初始化失败，请检查 Windows 组件是否可用。",title,MB_ICONERROR);
+    if(rc && !mobile)MessageBoxW(nullptr,L"初始化失败，请检查 Windows 组件是否可用。",title,MB_ICONERROR);
     return rc;
 }
 #else
