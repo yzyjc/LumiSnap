@@ -20,7 +20,13 @@ final class Direct extends ConnectivityManager.NetworkCallback {
     final Handler ui=new Handler(Looper.getMainLooper());
     final SecretKey key;
     final long ticket;
-    volatile boolean closed;
+    volatile boolean closed,parked,grace;
+    boolean rejoining;
+    void background(boolean value){
+        if(closed || !online || value==parked)return;
+        parked=value;
+        if(directNetwork!=null)preview(null,new byte[]{(byte)(value?2:0)});
+    }
     volatile Socket socket;
     boolean requested,connecting,online;
     static final class Packet {
@@ -143,11 +149,11 @@ final class Direct extends ConnectivityManager.NetworkCallback {
             try{
                 NetworkRequest req=networkRequest(name,pass,true);
                 report(preferred?"request_preferred":"request","正在直连 · 如系统提示，请选择 "+name);
-                manager.requestNetwork(req,this,ui,55000);
+                manager.requestNetwork(req,this,ui,rejoining?12000:55000);
             }catch(IllegalArgumentException | UnsupportedOperationException e){
                 clearHint();
                 report("request_full","正在使用全频段搜索…");
-                manager.requestNetwork(networkRequest(name,pass,false),this,ui,55000);
+                manager.requestNetwork(networkRequest(name,pass,false),this,ui,rejoining?12000:55000);
             }
             requested=true;
         }catch(SecurityException e){fail("permission","需要附近设备权限，请检查系统授权");}
@@ -155,7 +161,7 @@ final class Direct extends ConnectivityManager.NetworkCallback {
     }
     void fail(String reason,String text){
         if(closed)return;
-        report(reason,text);app.disconnect(text);
+        report(reason,text);app.linkLost(text);
     }
     @Override public void onUnavailable(){if(!closed && preferred)clearHint();fail("unavailable","未加入临时网络，请检查 Wi-Fi 后点「重新连接」");}
     @Override public void onLost(Network n){fail("lost","无线连接已断开");}
@@ -207,7 +213,7 @@ final class Direct extends ConnectivityManager.NetworkCallback {
                     ui.post(()->{
                         if(closed)return;
                         this.online=true;rememberChannel();
-                        if(!lan && joinTime>0){
+                        if(!lan && !rejoining && joinTime>0){
                             int next=Beacon.nextDelay(prepare,joinTime);
                             app.getPreferences(0).edit().putInt(DELAY,next).apply();
                         }
@@ -219,7 +225,7 @@ final class Direct extends ConnectivityManager.NetworkCallback {
                     int count=0;
                     DataOutputStream writer=new DataOutputStream(out);
                     while(!closed){
-                        Packet item=photos.poll(900,java.util.concurrent.TimeUnit.MILLISECONDS);
+                        Packet item=photos.poll(parked?2800:900,java.util.concurrent.TimeUnit.MILLISECONDS);
                         if(item==null){out.write('?');if(in.read()!='!')break;continue;}
                         byte[] jpg=item.bytes;
                         if(++count<=0)break;
@@ -228,11 +234,18 @@ final class Direct extends ConnectivityManager.NetworkCallback {
                         cipher.init(javax.crypto.Cipher.ENCRYPT_MODE,item.live?liveKey:aes,new javax.crypto.spec.GCMParameterSpec(128,iv));
                         boolean avc=item.live && jpg[0]==72;
                         byte[] packet=cipher.doFinal(jpg);
-                        java.util.Arrays.fill(jpg,(byte)0);
+                        if(item.live || item.source!=null)java.util.Arrays.fill(jpg,(byte)0);
                         if(closed)break;
                         writer.writeByte(item.live?'V':'J');writer.writeInt(packet.length);writer.write(packet);
                         s.setSoTimeout(16000);in.readFully(response);s.setSoTimeout(5000);
                         if(item.live){
+                            if(jpg.length==1){
+                                grace=matches(response,"parked",context,count);
+                                if(grace){
+                                    android.util.Log.i("LumiLink","resume_supported");
+                                    continue;
+                                }
+                            }
                             boolean snap=matches(response,"shutter",context,count);
                             boolean ok=snap || matches(response,"previewed",context,count);
                             boolean fallback=!ok && matches(response,"fallback",context,count);
@@ -240,7 +253,7 @@ final class Direct extends ConnectivityManager.NetworkCallback {
                             if(!ok && !fallback && !matches(response,"dismissed",context,count))break;
                             if(jpg.length>1)ui.post(()->{
                                 Photo p=item.source;
-                                if(closed || app.photo!=p || p.generation!=item.generation || !p.sharing)return;
+                                if(closed || p==null || app.photo!=p || p.generation!=item.generation || !p.sharing)return;
                                 if(fallback){if(avc)p.compat();return;}
                                 p.previewResult(ok);
                                 if(ok)p.frameAck(avc);
@@ -257,7 +270,8 @@ final class Direct extends ConnectivityManager.NetworkCallback {
                             if(closed)return;
                             String note=opened?"已在电脑打开照片":"电脑未能打开照片，请检查预览版";
                             report(opened?"photo_opened":"editor_failed",note);
-                            if(app.photo==item.source && app.photo!=null)app.photo.finish(note);
+                            if(item.source==null)app.systemReceipt(jpg,opened);
+                            else if(app.photo==item.source)app.photo.finish(note);
                         });
                     }
                     break;

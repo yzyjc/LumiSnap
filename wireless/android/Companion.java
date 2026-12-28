@@ -32,6 +32,25 @@ public final class Companion extends Activity {
     boolean automatic(){return paired && auto.isChecked() && Build.VERSION.SDK_INT>=29;}
     void autoLaunch(){
         if(!resumed || !visible || !hasWindowFocus() || isFinishing() || isDestroyed())return;
+        if(external || reading)return;
+        if(resumeUntil!=0 && direct==null){
+            launchPending=false;retryLink=false;requestLink();return;
+        }
+        if(pending!=null){
+            if(direct==null && retryLink){retryLink=false;requestLink();}
+            else if(direct!=null && direct.online && !queued && !uncertain)sendPending();
+            return;
+        }
+        if(restore && direct!=null && direct.online && photo==null){
+            restore=false;previewPending=false;
+            if(checkSelfPermission(Manifest.permission.CAMERA)==PackageManager.PERMISSION_GRANTED){
+                openPhoto();
+                if(photo!=null){
+                    photo.startShared=restoreShare;photo.selected=resumeLens;photo.zoom=resumeZoom;
+                }
+            }
+            return;
+        }
         if(launchPending && automatic() && direct==null && scanner==null){
             launchPending=false;paused=false;requestLink();
         }
@@ -44,16 +63,18 @@ public final class Companion extends Activity {
         }
     }
     void authenticated(){
+        LinkService.hold(this);
         connect.setText("断开连接");
         stop();
-        previewPending=automatic();
+        previewPending=pending==null && !reading && automatic();
+        pendingUi();
         autoLaunch();
     }
     @Override public void onWindowFocusChanged(boolean focus){
         super.onWindowFocusChanged(focus);
         if(focus)autoLaunch();
     }
-    @Override public void onResume(){super.onResume();resumed=true;autoLaunch();}
+    @Override public void onResume(){super.onResume();resumed=true;if(direct!=null)direct.background(false);autoLaunch();}
     long ticket;
     boolean typing;
     Scanner scanner;
@@ -143,6 +164,10 @@ public final class Companion extends Activity {
         capture=new Button(this);add(link,capture,"打开相机拍照",16,0xffffffff);
         Style.button(this,capture,Style.pine,Style.white,15);capture.setVisibility(View.GONE);
         capture.setOnClickListener(v->{
+            if(pending!=null){
+                if(direct==null)requestLink();else if(direct.online)sendPending();
+                return;
+            }
             if(checkSelfPermission(Manifest.permission.CAMERA)==PackageManager.PERMISSION_GRANTED)openPhoto();
             else requestPermissions(new String[]{Manifest.permission.CAMERA},10);
         });
@@ -152,7 +177,7 @@ public final class Companion extends Activity {
         capabilities.setBackground(Style.panel(this,Style.white,15,Style.line));
         capabilities.setPadding(dp(16),dp(16),dp(16),dp(16));
         capabilities.setVisibility(View.GONE);
-        TextView info=new TextView(this);add(root,info,"画面和原片通过本地网络加密传输。离开应用后停止共享。",13,Style.dim);
+        TextView info=new TextView(this);add(root,info,"切到后台会关闭取景并保留连接。点断开或划掉拾光即可结束。",13,Style.dim);
         info.setLineSpacing(dp(3),1);info.setPadding(dp(5),dp(4),dp(5),0);
         add(root,forget,"解除配对",14,Style.dim);Style.button(this,forget,Style.base,0xffa04338,14);
         modes.setOnClickListener(v->{
@@ -190,7 +215,7 @@ public final class Companion extends Activity {
         forget.setOnClickListener(v->new android.app.AlertDialog.Builder(this)
             .setTitle("解除与电脑的配对？").setMessage("再次连接时，需要重新扫描电脑上的配对码。")
             .setNegativeButton("取消",null).setPositiveButton("解除配对",(dlg,id)->{
-            stop();try {vault.deleteEntry(ALIAS);paired=false;getPreferences(0).edit().remove(Direct.CHANNEL).remove(Direct.DELAY).apply();auto.setChecked(false);typing=false;refresh();}
+            clearPending();stop();try {vault.deleteEntry(ALIAS);paired=false;getPreferences(0).edit().remove(Direct.CHANNEL).remove(Direct.DELAY).apply();auto.setChecked(false);typing=false;refresh();}
             catch(Exception e){status.setText("清除失败，请重试");}
         }).show());
         refresh();
@@ -203,11 +228,57 @@ public final class Companion extends Activity {
                 modes.setText("拍摄模式 · "+names[index]);
             }).setNegativeButton("取消",null).show();
     }
-    boolean external;
-    final Runnable expireExternal=()->{
-        if(!external)return;
-        external=false;OneShot.clear(this);disconnect("系统拍照超时，已断开连接");
-    };
+    boolean external,restore,restoreShare,reading,queued,retryLink,uncertain;
+    long resumeUntil;
+    float resumeZoom=1;
+    String resumeLens;
+    byte[] pending;
+    int operation;
+    void pendingUi(){
+        boolean active=direct!=null && direct.online;
+        capture.setVisibility(active?View.VISIBLE:View.GONE);
+        capture.setEnabled(!reading && !queued);
+        capture.setText(pending==null?"打开相机拍照":queued?"正在发送…":"重新发送照片");
+    }
+    void clearPending(){
+        ++operation;resumeUntil=0;
+        if(pending!=null)Arrays.fill(pending,(byte)0);
+        pending=null;reading=queued=retryLink=uncertain=false;
+        if(external){external=false;OneShot.clear(this);}
+        pendingUi();
+    }
+    void sendPending(){
+        if(pending==null || queued || direct==null || !direct.online)return;
+        queued=direct.offer(pending);retryLink=false;
+        if(queued)android.util.Log.i("LumiLens","system_photo_queued");
+        else uncertain=true;
+        status.setText(queued?"正在加密发送系统相机原片…":"发送队列已满，点下方按钮重试");
+        pendingUi();
+    }
+    void systemReceipt(byte[] bytes,boolean opened){
+        if(bytes!=pending)return;
+        if(opened)clearPending();
+        else{queued=false;uncertain=true;pendingUi();}
+    }
+    void linkLost(String note){
+        // A transport failure must not revoke the URI of a camera that is still open.
+        if(queued){queued=false;uncertain=true;}
+        // Android may defer the socket failure until *after* the screen wakes.
+        boolean old=direct!=null && direct.online && direct.grace && direct.parked;
+        boolean fallback=direct!=null && direct.rejoining && !direct.online && resumed && visible && !external;
+        boolean wasRestoring=restore;
+        releaseLink(note);
+        if(old){
+            resumeUntil=SystemClock.elapsedRealtime()+55000;
+            restore=wasRestoring;
+            android.util.Log.i("LumiLink","sleep_rejoin_pending");
+        }else if(fallback){
+            restore=wasRestoring;
+            android.util.Log.i("LumiLink","rejoin_fallback");
+            requestLink();return;
+        }
+        if(pending!=null)status.setText(uncertain?"照片未确认送达，请重连后点重新发送":"原片暂存在内存中，请重新连接电脑");
+    }
     void systemCamera(){
         if(photo==null || photo.busy || direct==null || !direct.online || external)return;
         try{
@@ -219,7 +290,7 @@ public final class Companion extends Activity {
             external=true;android.util.Log.i("LumiLens","system_start");
             stopPhoto("请在系统相机中确认照片，确认后发送至电脑");
             startActivityForResult(intent,42);
-            timer.postDelayed(expireExternal,180000);
+
         }catch(Exception e){
             external=false;OneShot.clear(this);
             status.setText("无法启动系统相机，请使用拾光相机");
@@ -233,12 +304,13 @@ public final class Companion extends Activity {
             (data.getFlags()&android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)!=0;
         android.util.Log.i("LumiLens","system_result ok="+(result==RESULT_OK)+" active="+external+" online="+(direct!=null && direct.online)+" output="+(OneShot.file(this).length()>0)+" grant="+readable);
         if(!external)return;
-        external=false;timer.removeCallbacks(expireExternal);
-        Direct link=direct;
-        if(result!=RESULT_OK || link==null || !link.online){
+        external=false;
+        if(result!=RESULT_OK){
             OneShot.clear(this);
-            status.setText(result!=RESULT_OK?"已取消，没有发送照片":"连接已断开，照片未发送");return;
+            status.setText("已取消，没有发送照片");return;
         }
+        final int current=++operation;
+        reading=true;previewPending=false;
         status.setText("正在读取系统相机原片…");capture.setEnabled(false);
         new Thread(()->{
             byte[] bytes=null;
@@ -260,16 +332,20 @@ public final class Companion extends Activity {
             catch(Exception e){android.util.Log.i("LumiLens","system_read_failed "+e.getClass().getSimpleName());}
             final byte[] jpeg=bytes;final String note=error;
             runOnUiThread(()->{
-                OneShot.clear(this);capture.setEnabled(true);
-                if(jpeg==null){status.setText(note);return;}
-                if(direct!=link || !link.offer(jpeg)){status.setText("连接不可用，照片未发送");return;}
-                android.util.Log.i("LumiLens","system_photo_queued");
-                status.setText("正在加密发送系统相机原片…");
+                if(operation!=current || isDestroyed()){
+                    if(jpeg!=null)Arrays.fill(jpeg,(byte)0);
+                    return;
+                }
+                OneShot.clear(this);reading=false;
+                if(jpeg==null){pendingUi();status.setText(note);return;}
+                pending=jpeg;retryLink=direct==null;pendingUi();
+                if(retryLink)status.setText("正在恢复连接，照片暂存在内存中");
+                autoLaunch();
             });
         },"SystemPhoto").start();
     }
     void openPhoto(){
-        if(direct==null || !direct.online || photo!=null)return;
+        if(direct==null || !direct.online || photo!=null || pending!=null || reading || external)return;
         setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR);
         photo=new Photo(this);photo.startShared=automatic();setContentView(photo);
     }
@@ -294,7 +370,16 @@ public final class Companion extends Activity {
     @Override public void onBackPressed(){
         if(photo!=null)stopPhoto(null);else if(scanner!=null)stopScan(null);else super.onBackPressed();
     }
-    @Override public void onPause(){resumed=false;stopPhoto(null);stopScan(null);super.onPause();}
+    @Override public void onPause(){
+        resumed=false;
+        if(photo!=null && !isFinishing()){
+            restore=true;restoreShare=photo.sharing || photo.startShared;
+            resumeLens=photo.selected;resumeZoom=photo.zoom;
+        }
+        stopPhoto(null);stopScan(null);
+        if(direct!=null && !isFinishing())direct.background(true);
+        super.onPause();
+    }
     void saveKey(byte[] raw){
                 try {
                     vault.setEntry(ALIAS,new KeyStore.SecretKeyEntry(new SecretKeySpec(raw,"HmacSHA256")),
@@ -313,11 +398,15 @@ public final class Companion extends Activity {
         action.setVisibility((paired && !automatic()) || typing?View.VISIBLE:View.GONE);
         code.setVisibility(paired||!typing?View.GONE:View.VISIBLE);forget.setVisibility(paired?View.VISIBLE:View.GONE);
         action.setText(paired?"开始广播":"保存密钥并广播");
-        status.setText(paired?"密钥已保存":"在电脑托盘菜单打开「无线摄像头」，生成配对二维码。");
+        status.setText(paired?"密钥已保存":"在电脑拾光首页点「绑定手机」，生成配对二维码。");
     }
     @Override public void onStart(){
         super.onStart();visible=true;
-        if(external || direct!=null)return;
+        if(direct!=null && direct.online){
+            LinkService.hold(this);
+            android.util.Log.i("LumiLink","session_resumed");
+        }
+        if(external || direct!=null || pending!=null || reading)return;
         if(diagnosticStart){diagnosticStart=false;return;}
         launchPending=automatic() && direct==null;
         if(launchPending){
@@ -326,7 +415,20 @@ public final class Companion extends Activity {
         }else if(paired && !paused)start();
     }
     @Override public void onStop(){
-        visible=false;if(external){super.onStop();return;}if(direct!=null)disconnect("已停止连接");else stop();super.onStop();
+        visible=false;
+        if(isFinishing())disconnect("已退出拾光");
+        else if(direct!=null && direct.online){
+            direct.background(true);
+            android.util.Log.i("LumiLink","session_parked");
+        }else if(direct!=null)linkLost("已停止连接");
+        else stop();
+        super.onStop();
+    }
+    @Override protected void onDestroy(){
+        if(capture!=null){
+            disconnect("已退出拾光");
+        }
+        super.onDestroy();
     }
     void requestLink(){
         if(!paired||!visible||direct!=null||Build.VERSION.SDK_INT<29)return;
@@ -341,6 +443,15 @@ public final class Companion extends Activity {
                 new String[]{Manifest.permission.ACCESS_COARSE_LOCATION,permission},9);return;
         }
         try{
+            boolean reuse=resumeUntil>SystemClock.elapsedRealtime();
+            resumeUntil=0;
+            if(reuse){
+                direct=new Direct(this,(SecretKey)vault.getKey(ALIAS,null),ticket);
+                direct.rejoining=true;
+                action.setEnabled(false);forget.setEnabled(false);connect.setText("取消恢复");
+                android.util.Log.i("LumiLink","rejoin_previous");
+                direct.request();return;
+            }
             long now=System.currentTimeMillis()/5000;
             long previous=getPreferences(0).getLong("lastRequest",0);
             if(previous>=now+5 && previous<=now+6){
@@ -356,11 +467,15 @@ public final class Companion extends Activity {
             direct=new Direct(this,(SecretKey)vault.getKey(ALIAS,null),ticket);
             action.setEnabled(false);forget.setEnabled(false);connect.setText("取消连接");
             start();
-            if(callback==null)disconnect("连接广播未启动，请检查蓝牙");
-        }catch(Exception e){disconnect("无法读取配对信息");}
+            if(callback==null)linkLost("连接广播未启动，请检查蓝牙");
+        }catch(Exception e){linkLost("无法读取配对信息");}
     }
     void disconnect(String note){
-        if(external){external=false;OneShot.clear(this);}
+        if(reading)OneShot.clear(this);
+        clearPending();releaseLink(note);
+    }
+    void releaseLink(String note){
+        LinkService.release(this);restore=false;
         previewPending=launchPending=false;stopPhoto(null);capture.setVisibility(View.GONE);
         if(direct!=null)direct.close();
         direct=null;stop();paused=true;
@@ -429,7 +544,7 @@ public final class Companion extends Activity {
                 }
                 @Override public void onStartFailure(int error){
                     if(callback!=this)return;
-                    if(direct!=null){disconnect("蓝牙请求失败 "+error);return;}
+                    if(direct!=null){linkLost("蓝牙请求失败 "+error);return;}
                     stop();status.setText("蓝牙广播失败，错误码 "+error);
                 }
             };

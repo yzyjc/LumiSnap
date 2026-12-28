@@ -576,7 +576,10 @@ void App::discovery(bool background) {
     // Only paired installations opt into the companion process. No BLE DLLs here.
     if(background && GetFileAttributesW((files.directory+L"\\Data\\Discovery.bin").c_str())==INVALID_FILE_ATTRIBUTES)return;
     auto path=files.directory+L"\\LumiDiscovery.exe";
-    if(GetFileAttributesW(path.c_str())==INVALID_FILE_ATTRIBUTES)return;
+    if(GetFileAttributesW(path.c_str())==INVALID_FILE_ATTRIBUTES){
+        if(!background)notify(L"请将无线组件与拾光解压到同一文件夹",true);
+        return;
+    }
     auto cmd=L"\""+path+L"\" "+(background?L"--auto ":L"--open ")+std::to_wstring(GetCurrentProcessId());
     STARTUPINFOW si{sizeof(si)};
     PROCESS_INFORMATION pi{};
@@ -933,6 +936,7 @@ void App::invoke(int id) {
         else if(relocated && startup==Autostart::On)notify(L"自启动已切换到当前目录");
         else notify(startup==Autostart::On?L"登录后将自动驻留托盘":L"已关闭开机自启");
         break;}
+    case BindPhone:if(mode==Mode::Home)discovery(false);return;
     case Folder:
         if(!files.openFolder(hwnd)) {activate();notify(L"无法打开图片文件夹",true);}break;
     case Power:DestroyWindow(hwnd);return;

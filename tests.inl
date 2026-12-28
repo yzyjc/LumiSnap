@@ -651,6 +651,7 @@ static void testGui() {
     save(renderTest(app,homeW,homeH,1),L"ScreenOnly");
     CHECK(!app.cameraPresent && !app.bound[1] && app.hit({312,95})==ui::Screen);
     CHECK(app.hit({334,335})==ui::Hot0);
+    CHECK(app.hit({295,662})==ui::BindPhone);
     for(auto& hit:app.hits)CHECK(hit.id!=ui::Camera && hit.id!=ui::Hot1);
     app.invoke(ui::Hot1);app.invoke(ui::Camera);
     CHECK(app.recording==-1 && app.mode==Mode::Home);
@@ -662,6 +663,7 @@ static void testGui() {
     app.recording=-1;app.bound[1]=true;
     auto settings=renderTest(app,homeW,homeH,1);
     save(settings,L"Home");
+    CHECK(app.hit({295,662})==ui::BindPhone && app.hit({85,662})==ui::Folder && app.hit({436,662})==ui::Power);
     CHECK(app.hit({120,100})==ui::Screen && app.hit({312,95})==ui::Camera);
     CHECK(app.hit({334,285})==ui::Hot0 && app.hit({438,417})==ui::Start);
     for(int i=0;i<4;++i)CHECK(app.hit({95.f+i*102,518})==ui::BarAlways+i);

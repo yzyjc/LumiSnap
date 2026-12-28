@@ -356,6 +356,7 @@ final class Photo extends FrameLayout implements TextureView.SurfaceTextureListe
             Float max=characteristics.get(CameraCharacteristics.SCALER_AVAILABLE_MAX_DIGITAL_ZOOM);
             if(max!=null && characteristics.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)!=null)maxZoom=max;
         }
+        zoom=Math.max(minZoom,Math.min(maxZoom,zoom));
         multi=minZoom<1 || (Build.VERSION.SDK_INT>=28 && characteristics.getPhysicalCameraIds().size()>1);
         if(maxZoom<=minZoom)return;
         zoomBar.setVisibility(VISIBLE);
@@ -398,13 +399,41 @@ final class Photo extends FrameLayout implements TextureView.SurfaceTextureListe
     void repeat()throws CameraAccessException{
         CaptureRequest.Builder b=device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
         b.addTarget(preview);if(video!=null)b.addTarget(video.surface);
-        applyMode(b,false);applyZoom(b);session.setRepeatingRequest(b.build(),null,ui);
+        applyMode(b,false);applyZoom(b);
+        CaptureRequest request=b.build();
+        session.setRepeatingRequest(request,null,ui);
+        // Sample one preview result after the lens has settled. No still capture or image read.
+        if(useRatio && Build.VERSION.SDK_INT>=30){
+            int token=++meter;
+            CameraCaptureSession active=session;
+            ui.postDelayed(()->{
+                if(closed || busy || active!=session || token!=meter || !owner.resumed)return;
+                try{active.capture(request,new CameraCaptureSession.CaptureCallback(){
+                    @Override public void onCaptureCompleted(CameraCaptureSession s,CaptureRequest r,TotalCaptureResult result){
+                        if(!closed && token==meter && s==session)reportLens("preview",r,result);
+                    }
+                },ui);}catch(CameraAccessException|IllegalStateException|IllegalArgumentException ignored){}
+            },550);
+        }
+    }
+    int meter;
+    void reportLens(String kind,CaptureRequest r,TotalCaptureResult result){
+        if(Build.VERSION.SDK_INT<30)return;
+        Float actual=result.get(CaptureResult.CONTROL_ZOOM_RATIO);
+        Float focal=result.get(CaptureResult.LENS_FOCAL_LENGTH);
+        String physical=result.get(CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID);
+        android.util.Log.i("LumiLens",kind+" requested="+r.get(CaptureRequest.CONTROL_ZOOM_RATIO)+
+            " reported="+actual+" focal="+focal+" active="+physical+" max="+maxZoom);
+        if(kind.equals("preview") && zoom>=4.99f && actual!=null && !busy){
+            String mm=focal==null?"":" · "+focal+" mm";
+            hint.setText("相机回报 "+ratio(actual)+mm);
+        }
     }
     void setZoom(float value){
         if(!configured || closed || busy || session==null)return;
         float old=zoom;zoom=Math.max(minZoom,Math.min(maxZoom,value));
         if(Math.abs(old-zoom)<.001f)return;
-        try{repeat();paintZoom();}
+        try{repeat();paintZoom();hint.setText("变焦 "+ratio(zoom));}
         catch(Exception e){zoom=old;hint.setText("此模式无法变焦");}
     }
     @Override protected void onSizeChanged(int w,int h,int oldW,int oldH){
@@ -506,7 +535,7 @@ final class Photo extends FrameLayout implements TextureView.SurfaceTextureListe
                 @Override public void onCaptureCompleted(CameraCaptureSession s,CaptureRequest r,TotalCaptureResult result){
                     if(current==shot){
                         recordMode(result);
-                        if(Build.VERSION.SDK_INT>=30)android.util.Log.i("LumiLens","capture ratio="+result.get(CaptureResult.CONTROL_ZOOM_RATIO));
+                        reportLens("still",r,result);
                     }
                 }
                 public void onCaptureFailed(CameraCaptureSession s,CaptureRequest r,CaptureFailure f){

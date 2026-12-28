@@ -1,10 +1,10 @@
-# 拾光 LumiSnap 1.9.0 Preview 7
+# 拾光 LumiSnap 1.9.0 Preview 8
 
-可选无线摄像头扩展支持 Android 扫码配对、Wi-Fi 直连和手机拍照回传标注。参见 [配对与测试说明](wireless/README.md)。
+首页点「绑定手机」即可打开无线摄像头面板。可选无线摄像头扩展支持 Android 扫码配对、Wi-Fi 直连和手机拍照回传标注。参见 [配对与测试说明](wireless/README.md)。
 
 Windows 10 / 11 x64 的便携截图与相机标注工具。使用 C++20 和原生 Win32 API，界面为中文，运行时无需安装 Visual Studio 或 .NET。
 
-[下载本次预览版与 Android 0.22](https://github.com/yzyjc/LumiSnap/releases/tag/v1.9.0-preview.7) · [下载稳定版](https://github.com/yzyjc/LumiSnap/releases/latest) · [源码构建](#源码构建) · [MITNC-1.0](LICENSE)
+[下载 Preview 8 与 Android 0.25](https://github.com/yzyjc/LumiSnap/releases/tag/v1.9.0-preview.8) · [下载稳定版](https://github.com/yzyjc/LumiSnap/releases/latest) · [源码构建](#源码构建) · [MITNC-1.0](LICENSE)
 
 ## 开始使用
 

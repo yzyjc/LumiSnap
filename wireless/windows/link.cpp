@@ -69,7 +69,7 @@ int run(HWND panel,HANDLE parent,HANDLE cancel,long long ticket){
             dest.sin_port=htons(47732);dest.sin_addr.s_addr=ip|~mask;
             invitation=tag(rec.key,"lan",ticket,std::to_string(ntohl(ip)));
         }
-        const auto deadline=GetTickCount64()+(direct?65000:1100);
+        auto deadline=GetTickCount64()+(direct?65000:1100);
         while(alive(0) && GetTickCount64()<deadline){
             if(direct && direct->pub.Status()!=linkwifi::Status::Started)return 3;
             if(!direct)sendto(beacon.fd,invitation.data(),int(invitation.size()),0,(sockaddr*)&dest,sizeof(dest));
@@ -92,16 +92,23 @@ int run(HWND panel,HANDLE parent,HANDLE cancel,long long ticket){
             auto secret=macBytes(rec.key,"photo",ticket,context);
             auto liveKey=macBytes(rec.key,"preview",ticket,context);
             linkwifi::Preview preview;
+            bool parked=false;
             ULONG count=0;
             auto last=GetTickCount64();
             while(alive(0)){
-                if(preview.window){
-                    preview.pump();
+                // An idle Android client can be scheduled much less often in the background.
+                // Wait only for the first byte here, preserving short partial-packet timeouts.
+                {
+                    if(preview.window)preview.pump();
                     fd_set readSet;FD_ZERO(&readSet);FD_SET(peer.fd,&readSet);
-                    timeval wait{0,20000};
+                    if(parked)FD_SET(server.fd,&readSet);
+                    timeval wait{0,preview.window?20000L:500000L};
                     int ready=select(0,&readSet,nullptr,nullptr,&wait);
-                    if(ready<0 || GetTickCount64()-last>6000)break;
+                    if(ready<0 || (!ready && GetTickCount64()-last>(preview.window?10000u:90000u)))break;
                     if(!ready)continue;
+                    // During sleep the old TCP peer can go silent without a FIN.
+                    // The next socket still needs a fresh mutual handshake.
+                    if(parked && FD_ISSET(server.fd,&readSet) && !FD_ISSET(peer.fd,&readSet))break;
                 }
                 auto kind=peer.take(1);
                 last=GetTickCount64();
@@ -114,14 +121,20 @@ int run(HWND panel,HANDLE parent,HANDLE cancel,long long ticket){
                 if(size<=16 || size>(live?2048u*1024:32u*1024*1024)+16)break;
                 auto jpg=peer.take(int(size));
                 if(jpg.size()!=size || !linkwifi::decrypt(jpg,live?liveKey:secret,++count) || !alive(0))break;
-                bool shown=live?preview.show(jpg):linkwifi::editPhoto(directory,jpg);
+                parked=direct && live && jpg.size()==1 && jpg[0]==2;
+                if(parked)preview.stop();
+                bool shown=parked || (live?preview.show(jpg):linkwifi::editPhoto(directory,jpg));
                 last=GetTickCount64();
-                const char* status=live?preview.receipt(shown):(shown?"opened":"failed");
+                const char* status=parked?"parked":live?preview.receipt(shown):(shown?"opened":"failed");
                 SecureZeroMemory(jpg.data(),jpg.size());
                 if(!peer.sendAll(tag(rec.key,status,ticket,context+std::to_string(count))))break;
             }
             SecureZeroMemory(liveKey.data(),liveKey.size());
             SecureZeroMemory(secret.data(),secret.size());
+            if(parked && alive(0)){
+                deadline=GetTickCount64()+65000;
+                continue;
+            }
             return 0;
         }
         return 5;
