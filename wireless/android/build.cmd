@@ -14,7 +14,7 @@ set "TMP=%CD%"
 javac -encoding UTF-8 -cp core.jar -d tests ..\Beacon.java ..\CameraMath.java ..\BeaconTest.java ..\PairCode.java ..\PairTest.java || exit /b 1
 java -cp tests io.github.yzyjc.lumisnap.BeaconTest || exit /b 1
 java -cp "tests;core.jar" io.github.yzyjc.lumisnap.PairTest ..\sample.y || exit /b 1
-javac -encoding UTF-8 -cp core.jar -source 8 -target 8 -bootclasspath "%BT%\core-lambda-stubs.jar;%JAR%" -d classes ..\Beacon.java ..\CameraMath.java ..\Companion.java ..\LinkService.java ..\Scanner.java ..\PairCode.java ..\Direct.java ..\Photo.java ..\CameraModes.java ..\Enhanced.java ..\Video.java ..\Style.java ..\OneShot.java || exit /b 1
+javac -encoding UTF-8 -cp core.jar -source 8 -target 8 -bootclasspath "%BT%\core-lambda-stubs.jar;%JAR%" -d classes ..\Beacon.java ..\CameraMath.java ..\Companion.java ..\LinkService.java ..\Scanner.java ..\PairCode.java ..\Direct.java ..\RearLenses.java ..\Photo.java ..\CameraModes.java ..\Enhanced.java ..\Video.java ..\Style.java ..\OneShot.java || exit /b 1
 jar cf app.jar -C classes . || exit /b 1
 java -cp "%BT%\lib\d8.jar" com.android.tools.r8.R8 --pg-conf ..\rules.pro --min-api 26 --lib "%JAR%" --output . app.jar core.jar || exit /b 1
 "%BT%\aapt2.exe" compile --dir ..\res -o resources.zip || exit /b 1

@@ -24,6 +24,7 @@ public final class Companion extends Activity {
     Button action,forget,scan,manual,connect;
     Direct direct;
     Photo photo;
+    RearLenses rear;
     int photoMode=CameraModes.STANDARD;
     Button modes;
     Button capture;

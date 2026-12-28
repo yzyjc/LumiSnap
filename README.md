@@ -4,7 +4,7 @@
 
 Windows 10 / 11 x64 的便携截图与相机标注工具。使用 C++20 和原生 Win32 API，界面为中文，运行时无需安装 Visual Studio 或 .NET。
 
-[下载 Preview 8 与 Android 0.25](https://github.com/yzyjc/LumiSnap/releases/tag/v1.9.0-preview.8) · [下载稳定版](https://github.com/yzyjc/LumiSnap/releases/latest) · [源码构建](#源码构建) · [MITNC-1.0](LICENSE)
+[Windows Preview 8](https://github.com/yzyjc/LumiSnap/releases/download/v1.9.0-preview.8/LumiSnap-1.9.0-preview.8-x64.zip) · [Android 0.28](https://github.com/yzyjc/LumiSnap/releases/tag/companion-v0.28) · [下载稳定版](https://github.com/yzyjc/LumiSnap/releases/latest) · [源码构建](#源码构建) · [MITNC-1.0](LICENSE)
 
 ## 开始使用
 
