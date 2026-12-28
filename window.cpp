@@ -1,5 +1,6 @@
 #include "app.h"
 #include "mobile.h"
+#include "wireless/windows/entry.h"
 #include "surface.h"
 #include <shellscalingapi.h>
 #include <windowsx.h>
@@ -598,6 +599,12 @@ int App::run(HINSTANCE h,bool background) {
 
 #ifndef LUMI_TEST
 int WINAPI wWinMain(HINSTANCE module,HINSTANCE,LPWSTR cmd,int) {
+    // Route children before taking the desktop mutex or starting the tray.
+    std::wstring_view args(cmd);
+    if(args.starts_with(wireless::discoveryArg))
+        return wireless::discover(module,cmd+std::size(wireless::discoveryArg)-1);
+    if(args.starts_with(wireless::linkArg))
+        return wireless::connectPhone(cmd+std::size(wireless::linkArg)-1);
     bool background=_wcsicmp(cmd,L"--tray")==0;
     bool quit=_wcsicmp(cmd,L"--quit")==0;
     unsigned long long mapping=0,ready=0;unsigned length=0;

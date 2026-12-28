@@ -1,4 +1,5 @@
 #include "scan.h"
+#include "entry.h"
 #include "pair_qr.h"
 #include "../../ui.h"
 #include <windowsx.h>
@@ -18,7 +19,7 @@ struct Panel {
     Scan scan;
     Record record{};
     State state=Off;
-    wstring dir,path,error;
+    wstring exe,dir,path,error;
     float scale=1;
     bool saved=false,embedded=false;
     int pressed=0,hot=0;
@@ -49,16 +50,15 @@ struct Panel {
     }
     void connect(){
         if(ticket<ticketNow()-13){resetLink(L"请求已过期，请用手机重新连接。");return;}
-        auto exe=dir.substr(0,dir.find_last_of(L'\\'))+L"\\LumiLink.exe";
         auto pid=std::to_wstring(GetCurrentProcessId());
-        auto cmd=L"\""+exe+L"\" "+pid+L" "+std::to_wstring((UINT_PTR)hwnd)+L" "+std::to_wstring(ticket+(directOnly?directFlag:0));
+        auto cmd=L"\""+exe+L"\" "+wireless::linkArg+pid+L" "+std::to_wstring((UINT_PTR)hwnd)+L" "+std::to_wstring(ticket+(directOnly?directFlag:0));
         cancel=CreateEventW(nullptr,TRUE,FALSE,(L"Local\\LumiSnap.Disconnect."+pid).c_str());
         if(!cancel || GetLastError()==ERROR_ALREADY_EXISTS){
             resetLink(L"上一连接正在释放，请稍后重试。");return;
         }
         STARTUPINFOW si{sizeof(si)};PROCESS_INFORMATION pi{};
         if(!CreateProcessW(exe.c_str(),cmd.data(),nullptr,nullptr,FALSE,0,nullptr,nullptr,&si,&pi)){
-            resetLink(L"无法启动 LumiLink.exe");return;
+            resetLink(L"无法启动无线连接进程");return;
         }
         helper=pi.hProcess;helperId=pi.dwProcessId;CloseHandle(pi.hThread);
         state=Connecting;SetTimer(hwnd,4,400,nullptr);
@@ -312,7 +312,7 @@ LRESULT CALLBACK proc(HWND h,UINT m,WPARAM w,LPARAM l){
     if(!p)return DefWindowProcW(h,m,w,l);
     try{return p->event(m,w,l);}catch(...){p->fail(L"设备发现异常，请重试。");return 0;}
 }
-int run(HINSTANCE instance,LPWSTR args){
+int run(HINSTANCE instance,const wchar_t* args){
     HANDLE parent=nullptr;
     bool background=wcsncmp(args,L"--auto ",7)==0;
     if(background || wcsncmp(args,L"--open ",7)==0){
@@ -322,6 +322,7 @@ int run(HINSTANCE instance,LPWSTR args){
     Panel panel;panel.embedded=parent!=nullptr;
     wchar_t exe[MAX_PATH]{};
     if(GetModuleFileNameW(nullptr,exe,MAX_PATH)>=MAX_PATH)return 1;
+    panel.exe=exe;
     panel.dir=wstring(exe).substr(0,wstring(exe).find_last_of(L"\\/"))+L"\\Data";
     panel.path=panel.dir+L"\\Discovery.bin";
     panel.saved=GetFileAttributesW(panel.path.c_str())!=INVALID_FILE_ATTRIBUTES;
@@ -353,7 +354,7 @@ int run(HINSTANCE instance,LPWSTR args){
     return 0;
 }
 }
-int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR args,int){
+int wireless::discover(HINSTANCE instance,const wchar_t* args){
     HANDLE mutex=CreateMutexW(nullptr,FALSE,L"Local\\LumiSnap.Discovery.v1");
     if(!mutex)return 1;
     if(GetLastError()==ERROR_ALREADY_EXISTS){

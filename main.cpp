@@ -1,4 +1,5 @@
 #include "app.h"
+#include "wireless/windows/entry.h"
 #include "camera_zoom.h"
 #include "theme_icon.h"
 #include <windowsx.h>
@@ -575,12 +576,8 @@ bool App::addTray() {
 void App::discovery(bool background) {
     // Only paired installations opt into the companion process. No BLE DLLs here.
     if(background && GetFileAttributesW((files.directory+L"\\Data\\Discovery.bin").c_str())==INVALID_FILE_ATTRIBUTES)return;
-    auto path=files.directory+L"\\LumiDiscovery.exe";
-    if(GetFileAttributesW(path.c_str())==INVALID_FILE_ATTRIBUTES){
-        if(!background)notify(L"请将无线组件与拾光解压到同一文件夹",true);
-        return;
-    }
-    auto cmd=L"\""+path+L"\" "+(background?L"--auto ":L"--open ")+std::to_wstring(GetCurrentProcessId());
+    const auto& path=files.exe;
+    auto cmd=L"\""+path+L"\" "+wireless::discoveryArg+(background?L"--auto ":L"--open ")+std::to_wstring(GetCurrentProcessId());
     STARTUPINFOW si{sizeof(si)};
     PROCESS_INFORMATION pi{};
     if(CreateProcessW(path.c_str(),cmd.data(),nullptr,nullptr,FALSE,0,nullptr,files.directory.c_str(),&si,&pi)){
@@ -597,8 +594,7 @@ void App::menu() {
         AppendMenuW(m,MF_SEPARATOR,0,nullptr);
     }
     add(101,mode==Mode::Home?L"设置":L"回到当前窗口");
-    if(GetFileAttributesW((files.directory+L"\\LumiDiscovery.exe").c_str())!=INVALID_FILE_ATTRIBUTES)
-        add(102,L"无线摄像头 · 设备发现");
+    add(102,L"无线摄像头 · 设备发现");
     add(Folder,L"打开图片文件夹");
     AppendMenuW(m,MF_SEPARATOR,0,nullptr);
     add(Power,L"退出拾光");

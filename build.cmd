@@ -29,6 +29,8 @@ set "QOBJ=quirc.obj identify.obj decode.obj version_db.obj"
 set "TARGET=LumiSnap"
 set "SUBSYS=windows"
 set "WINDOW_TEST="
+set "WIRELESS=..\wireless\windows\discovery.cpp ..\wireless\windows\link.cpp"
+set "WIRELESS_LINK=/DELAYLOAD:d3d11.dll /DELAYLOAD:iphlpapi.dll /DELAYLOAD:ws2_32.dll /DELAYLOAD:gdiplus.dll"
 set "APP_TEST="
 set "CAMERA_LINK=/DELAYLOAD:mf.dll /DELAYLOAD:mfplat.dll /DELAYLOAD:mfreadwrite.dll"
 if /i "%1"=="window-test" (
@@ -41,9 +43,11 @@ if /i "%1"=="test" (
   set "SUBSYS=console"
   rem The UI tests feed simulated frames without linking the camera worker.
   set "CAMERA_LINK="
+  set "WIRELESS="
+  set "WIRELESS_LINK="
   set "APP_TEST=/DLUMI_TEST"
 )
-cl %FLAGS% %APP_TEST% /MP %WINDOW_TEST% ..\main.cpp ..\window.cpp ..\edge.cpp ..\overlay.cpp ..\loupe.cpp ..\scroll.cpp ..\stitch.cpp ..\region.cpp ..\hdr.cpp ..\layout.cpp ..\portable.cpp ..\ink.cpp ..\imaging.cpp ..\camera.cpp ..\text_input.cpp ..\color_picker.cpp ..\qr_scan.cpp ..\qr_decode.cpp ..\qr_view.cpp %QOBJ% ui.obj lumi.res /Fe:%TARGET%.exe /link /INCREMENTAL:NO /OPT:REF /OPT:ICF /SUBSYSTEM:%SUBSYS% %CAMERA_LINK% /DELAYLOAD:urlmon.dll /MANIFEST:EMBED /MANIFESTINPUT:..\app.manifest || exit /b 1
+cl %FLAGS% %APP_TEST% /MP %WIRELESS% %WINDOW_TEST% ..\main.cpp ..\window.cpp ..\edge.cpp ..\overlay.cpp ..\loupe.cpp ..\scroll.cpp ..\stitch.cpp ..\region.cpp ..\hdr.cpp ..\layout.cpp ..\portable.cpp ..\ink.cpp ..\imaging.cpp ..\camera.cpp ..\text_input.cpp ..\color_picker.cpp ..\qr_scan.cpp ..\qr_decode.cpp ..\qr_view.cpp %QOBJ% ui.obj lumi.res /Fe:%TARGET%.exe /link /INCREMENTAL:NO /OPT:REF /OPT:ICF /SUBSYSTEM:%SUBSYS% %CAMERA_LINK% %WIRELESS_LINK% /MANIFEST:EMBED /MANIFESTINPUT:..\app.manifest || exit /b 1
 if /i not "%1"=="test" exit /b 0
 LumiTest.exe || exit /b 1
 cl %FLAGS% ..\test_qr_decode.cpp qr_decode.obj %QOBJ% /Fe:QrTest.exe || exit /b 1

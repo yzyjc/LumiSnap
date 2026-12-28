@@ -1,4 +1,5 @@
 #include "group.h"
+#include "entry.h"
 #include "photo.h"
 #include "preview.h"
 #include <cstdio>
@@ -46,7 +47,7 @@ int run(HWND panel,HANDLE parent,HANDLE cancel,long long ticket){
     if(GetModuleFileNameW(nullptr,path,MAX_PATH)>=MAX_PATH)return 1;
     auto directory=std::wstring(path).substr(0,std::wstring(path).find_last_of(L'\\'));
     Record rec;
-    if(!load(std::wstring(path).substr(0,std::wstring(path).find_last_of(L'\\'))+L"\\Data\\Discovery.bin",rec))return 1;
+    if(!load(directory+L"\\Data\\Discovery.bin",rec))return 1;
     const bool directOnly=ticket>=directFlag;
     if(directOnly)ticket-=directFlag;
     if(ticket<ticketNow()-14 || ticket>ticketNow()+6)return 2;
@@ -123,7 +124,7 @@ int run(HWND panel,HANDLE parent,HANDLE cancel,long long ticket){
                 if(jpg.size()!=size || !linkwifi::decrypt(jpg,live?liveKey:secret,++count) || !alive(0))break;
                 parked=direct && live && jpg.size()==1 && jpg[0]==2;
                 if(parked)preview.stop();
-                bool shown=parked || (live?preview.show(jpg):linkwifi::editPhoto(directory,jpg));
+                bool shown=parked || (live?preview.show(jpg):linkwifi::editPhoto(path,directory,jpg));
                 last=GetTickCount64();
                 const char* status=parked?"parked":live?preview.receipt(shown):(shown?"opened":"failed");
                 SecureZeroMemory(jpg.data(),jpg.size());
@@ -157,7 +158,7 @@ int run(HWND panel,HANDLE parent,HANDLE cancel,long long ticket){
     return 3;
 }
 }
-int WINAPI wWinMain(HINSTANCE,HINSTANCE,LPWSTR args,int){
+int wireless::connectPhone(const wchar_t* args){
     unsigned long pid;unsigned long long window;long long ticket;
     if(swscanf_s(args,L"%lu %llu %lld",&pid,&window,&ticket)!=3)return 1;
     DWORD check=0;auto panel=reinterpret_cast<HWND>(window);

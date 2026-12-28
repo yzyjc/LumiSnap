@@ -5,7 +5,7 @@ struct Handle {
     HANDLE h{};
     ~Handle(){if(h)CloseHandle(h);}
 };
-inline bool editPhoto(const std::wstring& directory,const std::string& jpg){
+inline bool editPhoto(const std::wstring& exe,const std::wstring& directory,const std::string& jpg){
     if(jpg.size()<4 || (BYTE)jpg[0]!=255 || (BYTE)jpg[1]!=216)return false;
     SECURITY_ATTRIBUTES sa{sizeof(sa),nullptr,TRUE};
     Handle data{CreateFileMappingW(INVALID_HANDLE_VALUE,&sa,PAGE_READWRITE,0,DWORD(jpg.size()),nullptr)};
@@ -14,7 +14,6 @@ inline bool editPhoto(const std::wstring& directory,const std::string& jpg){
     auto view=MapViewOfFile(data.h,FILE_MAP_WRITE,0,0,jpg.size());
     if(!view)return false;
     memcpy(view,jpg.data(),jpg.size());UnmapViewOfFile(view);
-    auto exe=directory+L"\\LumiSnap.exe";
     auto cmd=L"\""+exe+L"\" --mobile "+std::to_wstring((UINT_PTR)data.h)+L" "+
         std::to_wstring(jpg.size())+L" "+std::to_wstring((UINT_PTR)ready.h);
     STARTUPINFOW si{sizeof(si)};PROCESS_INFORMATION pi{};

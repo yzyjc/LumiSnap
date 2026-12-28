@@ -37,5 +37,5 @@ if /i "%1"=="test" (
   DiscoveryTest.exe %2 || exit /b 1
   exit /b 0
 )
-cl %FLAGS% ..\link.cpp ..\..\..\ui.cpp user32.lib /Fe:LumiLink.exe /link /SUBSYSTEM:WINDOWS /MANIFEST:EMBED /MANIFESTINPUT:..\..\..\app.manifest || exit /b 1
-cl %FLAGS% ..\discovery.cpp ..\..\..\ui.cpp user32.lib gdi32.lib /Fe:LumiDiscovery.exe delayimp.lib /link /DELAYLOAD:gdiplus.dll /SUBSYSTEM:WINDOWS /MANIFEST:EMBED /MANIFESTINPUT:..\..\..\app.manifest || exit /b 1
+call ..\..\..\build.cmd
+exit /b %errorlevel%
