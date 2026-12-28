@@ -31,7 +31,7 @@ struct Listener {
     Filter filter;
     Key key;
     HWND window{};
-    unsigned generation=0;
+    unsigned generation=0,index=0;
     std::mutex mutex;
     long long reported=0,verified=0,lastRequest=0,requestTime=0;
     GUID requests[40]{};
@@ -44,7 +44,7 @@ struct Listener {
         std::lock_guard lock(mutex);
         const auto value=filter.match(key,id,slot());
         if(value){
-            if(value>reported && verified>=0 && PostMessageW(window,Found,generation,0))verified=reported=value;
+            if(value>reported && verified>=0 && PostMessageW(window,Found,generation,index))verified=reported=value;
             return;
         }
         // Negative time slots distinguish explicit requests from presence.
@@ -58,15 +58,22 @@ struct Listener {
         }
         for(int i=0;i<40;i++)if(IsEqualGUID(id,requests[i])){
             auto ticket=now+(i%20)-13;
-            if(ticket>lastRequest && PostMessageW(window,Found,generation,0)){
+            if(ticket>lastRequest && PostMessageW(window,Found,generation,index)){
                 lastRequest=ticket;verified=-(ticket+(i>=20?directFlag:0));
             }
             break;
         }
     }
 };
+struct Listeners {
+    Listener phones[maxPhones];
+    unsigned count=0;
+    void receive(GUID id){
+        for(unsigned i=0;i<count;i++)phones[i].receive(id);
+    }
+};
 struct Scan {
-    std::shared_ptr<Listener> active;
+    std::shared_ptr<Listeners> active;
     ble::BluetoothLEAdvertisementWatcher watcher{nullptr};
     unsigned generation=0;
     void stop(){
@@ -77,20 +84,30 @@ struct Scan {
     ~Scan(){stop();}
     HRESULT error=S_OK;
     bool start(HWND window,const Record& rec){
+        Phones one;one.items[0].record=rec;one.count=1;
+        return start(window,one);
+    }
+    bool start(HWND window,const Phones& list){
         stop();
         try {
-            auto ctx=std::make_shared<Listener>();
-            ctx->key=rec.key;ctx->reported=rec.last;ctx->lastRequest=rec.request;ctx->generation=generation;ctx->window=window;
+            auto ctx=std::make_shared<Listeners>();
+            ctx->count=list.count;
+            for(unsigned i=0;i<list.count;i++){
+                auto& listener=ctx->phones[i];
+                const auto& rec=list.items[i].record;
+                listener.key=rec.key;listener.reported=rec.last;listener.lastRequest=rec.request;
+                listener.generation=generation;listener.window=window;listener.index=i;
+            }
             watcher=ble::BluetoothLEAdvertisementWatcher();
             watcher.ScanningMode(ble::BluetoothLEScanningMode::Passive);
             winrt::Windows::Storage::Streams::DataWriter marker;
             marker.WriteByte(0x4c);marker.WriteByte(0x53);
             watcher.AdvertisementFilter().BytePatterns().Append(
                 ble::BluetoothLEAdvertisementBytePattern(0x07,0,marker.DetachBuffer()));
-            watcher.Received([ctx](auto const&,ble::BluetoothLEAdvertisementReceivedEventArgs const& args) noexcept {
+            watcher.Received([ctx,window,gen=generation](auto const&,ble::BluetoothLEAdvertisementReceivedEventArgs const& args) noexcept {
                 try {
                     identifiers(args.Advertisement(),[&](GUID id){ctx->receive(id);});
-                }catch(...){PostMessageW(ctx->window,Stopped,ctx->generation,1);}
+                }catch(...){PostMessageW(window,Stopped,gen,1);}
             });
             watcher.Stopped([window,gen=generation](auto const&,auto const&) noexcept {
                 PostMessageW(window,Stopped,gen,0);

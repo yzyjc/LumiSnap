@@ -54,8 +54,56 @@ struct Filter {
         return 0;
     }
 };
-inline bool store(const std::wstring& path,const Record& rec){
-    DATA_BLOB plain{sizeof(rec),(BYTE*)&rec},cipher{};
+constexpr unsigned maxPhones=8;
+struct Phone {
+    Record record{};
+    wchar_t name[25]{};
+};
+struct PhoneData {
+    unsigned version=1,count=0;
+    Phone items[maxPhones]{};
+
+    void erase(unsigned i){
+        if(i>=count)return;
+        for(;i+1<count;i++)items[i]=items[i+1];
+        items[--count]={};
+    }
+    std::wstring nextName()const{
+        for(unsigned n=1;;n++){
+            auto name=L"手机 "+std::to_wstring(n);
+            unsigned i=0;
+            while(i<count && name!=items[i].name)i++;
+            if(i==count)return name;
+        }
+    }
+};
+struct Phones:PhoneData {
+    ~Phones(){SecureZeroMemory(items,sizeof(items));}
+};
+static_assert(sizeof(Phones)==sizeof(PhoneData));
+inline bool restoreRecord(Phones& phones,const BYTE* data,size_t size){
+    if(size==sizeof(Phones)){
+        Phones tmp;
+        memcpy(static_cast<PhoneData*>(&tmp),data,size);
+        if(tmp.version!=1 || !tmp.count || tmp.count>maxPhones)return false;
+        for(unsigned i=0;i<tmp.count;i++){
+            auto& p=tmp.items[i];
+            if(!p.name[0] || p.name[24])return false;
+            for(unsigned j=0;j<i;j++)if(tmp.items[j].record.key==p.record.key)return false;
+        }
+        phones=tmp;return true;
+    }
+    Record legacy;
+    if(!restoreRecord(legacy,data,size))return false;
+    phones=Phones{};phones.count=1;
+    phones.items[0].record=legacy;
+    wcscpy_s(phones.items[0].name,L"手机 1");
+    SecureZeroMemory(&legacy,sizeof(legacy));
+    return true;
+}
+template<typename T>
+inline bool store(const std::wstring& path,const T& rec){
+    DATA_BLOB plain{sizeof(T),(BYTE*)&rec},cipher{};
     if(!CryptProtectData(&plain,L"LumiSnap BLE v1",nullptr,nullptr,nullptr,CRYPTPROTECT_UI_FORBIDDEN,&cipher))return false;
     auto tmp=path+L".new";
     HANDLE f=CreateFileW(tmp.c_str(),GENERIC_WRITE,0,nullptr,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
@@ -66,8 +114,16 @@ inline bool store(const std::wstring& path,const Record& rec){
     if(ok && MoveFileExW(tmp.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH))return true;
     DeleteFileW(tmp.c_str());return false;
 }
-inline bool load(const std::wstring& path,Record& rec){
-    HANDLE f=CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,0,nullptr);
+// Keep a lone default pairing readable by Preview 9 until extra metadata is needed.
+inline bool store(const std::wstring& path,const Phones& phones){
+    if(!phones.count || phones.count>maxPhones)return false;
+    if(phones.count==1 && wcscmp(phones.items[0].name,L"手机 1")==0)
+        return store(path,phones.items[0].record);
+    return store<PhoneData>(path,phones);
+}
+template<typename T>
+inline bool load(const std::wstring& path,T& rec){
+    HANDLE f=CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,0,nullptr);
     if(f==INVALID_HANDLE_VALUE)return false;
     BYTE buf[4096];DWORD n=0;
     bool ok=ReadFile(f,buf,sizeof(buf),&n,nullptr) && n && n<sizeof(buf);

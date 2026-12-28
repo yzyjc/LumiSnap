@@ -32,6 +32,11 @@ if /i "%1"=="group-test" (
   cl %FLAGS% ..\group_test.cpp /Fe:GroupTest.exe || exit /b 1
   exit /b 0
 )
+if /i "%1"=="switch-test" (
+  cl %FLAGS% ..\switch_test.cpp ..\..\..\ui.cpp user32.lib gdi32.lib /Fe:SwitchTest.exe || exit /b 1
+  SwitchTest.exe || exit /b 1
+  exit /b 0
+)
 if /i "%1"=="test" (
   cl %FLAGS% ..\test.cpp user32.lib /Fe:DiscoveryTest.exe || exit /b 1
   DiscoveryTest.exe %2 || exit /b 1

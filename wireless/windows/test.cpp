@@ -73,6 +73,36 @@ int main(int argc,char** argv){
     assert(restored.manual==1 && !restored.accept(ticket,ticket));
     assert(restored.accept(ticket+1,ticket+1));
     puts("PASS legacy pairing, saved policy and duplicate request after restart");
+    Phones list;
+    assert(load(path,list) && list.count==1 && list.items[0].record.key==r.key);
+    assert(store(path,list) && load(path,restored));
+    Listeners many;
+    for(unsigned i=1;i<maxPhones;i++){
+        auto label=list.nextName();auto& p=list.items[list.count++];
+        p.record.key=generate();wcscpy_s(p.name,label.c_str());
+    }
+    many.count=list.count;
+    for(unsigned i=0;i<many.count;i++){
+        auto& item=many.phones[i];item.key=list.items[i].record.key;
+        item.window=window;item.index=i;
+    }
+    for(unsigned i=0;i<many.count;i++){
+        auto id=token(list.items[i].record.key,-ticket);
+        many.receive(id);many.receive(id);
+    }
+    for(unsigned i=0;i<many.count;i++){
+        assert(PeekMessageW(&msg,window,Found,Found,PM_REMOVE) && msg.lParam==i);
+        assert(many.phones[i].take()==-ticket);
+    }
+    assert(!PeekMessageW(&msg,window,Found,Found,PM_REMOVE));
+    auto last=list.items[7].record.key;
+    wcscpy_s(list.items[7].name,L"备用机");
+    list.erase(2);assert(list.count==7 && list.nextName()==L"手机 3");
+    assert(store(path,list) && load(path,list) && list.items[6].record.key==last);
+    assert(wcscmp(list.items[6].name,L"备用机")==0 && list.items[0].record.manual && !list.items[6].record.manual);
+    list.items[2].record.key=last;
+    assert(!restoreRecord(list,(const BYTE*)&list,sizeof(list)));
+    puts("PASS legacy load, eight concurrent identities, removal, naming, isolation and duplicate rejection");
     assert(DeleteFileW(path.c_str()));
     puts("PASS token, clock window, foreign key, deduplication and DPAPI");
     if(argc==2 && !strcmp(argv[1],"--probe")){

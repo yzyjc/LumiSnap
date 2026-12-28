@@ -37,7 +37,7 @@ bool authenticate(Socket& peer,const Key& key,long long ticket,std::string& cont
     return peer.sendAll(tag(key,"pc",ticket,context)) &&
         equalTag(peer.take(64),tag(key,"ready",ticket,context));
 }
-int run(HWND panel,HANDLE parent,HANDLE cancel,long long ticket){
+int run(HWND panel,HANDLE parent,HANDLE cancel,long long ticket,unsigned index){
     auto alive=[&](DWORD ms){
         HANDLE events[]={parent,cancel};
         return WaitForMultipleObjects(2,events,FALSE,ms)==WAIT_TIMEOUT;
@@ -46,11 +46,13 @@ int run(HWND panel,HANDLE parent,HANDLE cancel,long long ticket){
     wchar_t path[MAX_PATH]{};
     if(GetModuleFileNameW(nullptr,path,MAX_PATH)>=MAX_PATH)return 1;
     auto directory=std::wstring(path).substr(0,std::wstring(path).find_last_of(L'\\'));
-    Record rec;
-    if(!load(directory+L"\\Data\\Discovery.bin",rec))return 1;
+    Phones list;
+    if(!load(directory+L"\\Data\\Discovery.bin",list) || index>=list.count)return 1;
+    const auto rec=list.items[index].record;
+    SecureZeroMemory(list.items,sizeof(list.items));
     const bool directOnly=ticket>=directFlag;
     if(directOnly)ticket-=directFlag;
-    if(ticket<ticketNow()-14 || ticket>ticketNow()+6)return 2;
+    if(ticket!=rec.request || ticket<ticketNow()-14 || ticket>ticketNow()+6)return 2;
     // Only probe the current private network during an authenticated BLE request.
     auto serve=[&](ULONG ip,ULONG mask,linkwifi::Group* direct)->int{
         Socket server{socket(AF_INET,SOCK_STREAM,IPPROTO_TCP)};
@@ -160,7 +162,8 @@ int run(HWND panel,HANDLE parent,HANDLE cancel,long long ticket){
 }
 int wireless::connectPhone(const wchar_t* args){
     unsigned long pid;unsigned long long window;long long ticket;
-    if(swscanf_s(args,L"%lu %llu %lld",&pid,&window,&ticket)!=3)return 1;
+    unsigned index;
+    if(swscanf_s(args,L"%lu %llu %lld %u",&pid,&window,&ticket,&index)!=4)return 1;
     DWORD check=0;auto panel=reinterpret_cast<HWND>(window);
     GetWindowThreadProcessId(panel,&check);if(check!=pid)return 1;
     auto parent=OpenProcess(SYNCHRONIZE,FALSE,pid);
@@ -169,7 +172,7 @@ int wireless::connectPhone(const wchar_t* args){
     try{
         winrt::init_apartment();
         WSADATA w{};if(WSAStartup(MAKEWORD(2,2),&w))return 4;
-        int code=run(panel,parent,cancel,ticket);
+        int code=run(panel,parent,cancel,ticket,index);
         WSACleanup();return code;
     }catch(...){return 3;}
 }
